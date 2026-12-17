@@ -1,0 +1,5397 @@
+/**
+ * ============================================================================
+ * TIENDAS YOLO® — BACKOFFICE & GESTIÓN ADMINISTRATIVA (admin.js)
+ * Panel de Gestión, Finanzas Completas, Pedidos, Inventario con SKU Único,
+ * CRM de Manicuristas, Mostrador Rápido y Cierre de Caja Diario (Reporte Z)
+ * ============================================================================
+ */
+
+(function () {
+  'use strict';
+
+  const STORAGE_KEY = 'TIENDAS_YOLO_DATA_V2';
+  const PIN_SESSION_KEY = 'TY_ADMIN_AUTH';
+  const DEFAULT_SHEETS_URL = "https://script.google.com/macros/s/AKfycby7q4Lyy_RF3qFjW2jdzKVqKQHODW2tMTBEBbG4EcFXosdrzE_iOCxeodVWYis0_-1QCQ/exec";
+  const PUBLIC_STORE_URL = "https://moigon2408xp-pixel.github.io/Tiendas-Yolo/";
+  const BCV_API_URL = "https://ve.dolarapi.com/v1/dolares/oficial";
+
+  let state = {
+    adminTab: 'admin-dashboard',
+    products: [],
+    orders: [],
+    quotes: [],
+    finances: [],
+    clients: [],
+    config: {},
+    isSyncing: false,
+    salesPeriod: 'today',
+    salesChannel: 'all',
+    salesShowVoided: false,
+    salesCustomFrom: '',
+    salesCustomTo: '',
+    salesSearch: '',
+    financeDatePeriod: 'today'
+  };
+
+  // ============================================================================
+  // UTILIDADES DE FECHA LOCAL (VENEZUELA UTC-4) Y NORMALIZACIÓN DE CUENTAS
+  // ============================================================================
+  function getLocalDateISO(d = new Date()) {
+    const dt = d instanceof Date ? d : new Date(d);
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const day = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function parseLocalDate(dateStr) {
+    if (!dateStr) return null;
+    if (dateStr instanceof Date && !isNaN(dateStr.getTime())) {
+      return new Date(dateStr.getFullYear(), dateStr.getMonth(), dateStr.getDate());
+    }
+    const str = String(dateStr).trim();
+    const isoDateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (isoDateOnly) {
+      return new Date(Number(isoDateOnly[1]), Number(isoDateOnly[2]) - 1, Number(isoDateOnly[3]));
+    }
+    const veDate = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (veDate) {
+      return new Date(Number(veDate[3]), Number(veDate[2]) - 1, Number(veDate[1]));
+    }
+    const parsed = new Date(str);
+    if (!isNaN(parsed.getTime())) {
+      return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+    }
+    return null;
+  }
+
+  function formatDateVE(dateStr) {
+    const d = parseLocalDate(dateStr);
+    if (!d) return String(dateStr || '-');
+    return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+  }
+
+  function normalizePaymentAccount(raw) {
+    const s = String(raw || '').toLowerCase();
+    if (s.includes('pago') || s.includes('móvil') || s.includes('movil') || s.includes('banesco') || s.includes('bs') || s.includes('transf')) {
+      return 'Pago Móvil';
+    }
+    if (s.includes('efectivo') || s.includes('cash') || s.includes('divisa')) {
+      return 'Efectivo $';
+    }
+    if (s.includes('binance') || s.includes('usdt') || s.includes('cripto')) {
+      return 'Binance';
+    }
+    if (s.includes('zelle')) {
+      return 'Zelle';
+    }
+    return raw ? String(raw).trim() : 'Pago Móvil';
+  }
+
+  function formatBsVE(val) {
+    return `Bs. ${Number(val || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  function escapeHtmlAdmin(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  // ============================================================================
+  // MOTOR DE TASAS DE REFERENCIA (BCV $ / € / BINANCE) + TASA FIJA + REDONDEO
+  // ============================================================================
+  function applyPriceRounding(val, mode = 'ceil_half') {
+    const n = Math.max(0, Number(val) || 0);
+    if (n <= 0) return 0;
+    const clean = Math.round(n * 10000) / 10000;
+    switch (mode) {
+      case 'ceil_int': return Math.ceil(clean);
+      case 'round_int': return Math.max(1, Math.round(clean));
+      case 'round_half': return Math.round(clean * 2) / 2;
+      case 'exact': return Math.round(clean * 100) / 100;
+      case 'ceil_half':
+      default:
+        return Math.ceil(clean * 2) / 2;
+    }
+  }
+
+  function getPricingContext(overrides = null) {
+    const cfg = state.config || {};
+    const bcvUsd = Number((overrides && overrides.rateBCV) || cfg.rateBCV || 939.56);
+    const bcvEur = Number((overrides && overrides.rateBCVEuro) || cfg.rateBCVEuro || 0);
+    const binance = Number((overrides && overrides.rateBinance) || cfg.rateBinance || 0);
+    const fixedRate = Number((overrides && overrides.tasaFijaTienda !== undefined) ? overrides.tasaFijaTienda : (cfg.tasaFijaTienda || 0));
+    const mode = (overrides && overrides.pricingMode) || cfg.pricingMode || (fixedRate > 0 ? 'manual' : 'auto_binance');
+    const rounding = (overrides && overrides.priceRoundingMode) || cfg.priceRoundingMode || 'ceil_half';
+
+    let activeTargetRate = bcvUsd;
+    if (mode === 'manual' && fixedRate > 0) {
+      activeTargetRate = fixedRate;
+    } else if (mode === 'auto_binance' && binance > 0) {
+      activeTargetRate = binance;
+    } else if (mode === 'bcv_direct') {
+      activeTargetRate = bcvUsd;
+    } else if (fixedRate > 0) {
+      activeTargetRate = fixedRate;
+    } else if (binance > 0) {
+      activeTargetRate = binance;
+    }
+
+    const ratio = (bcvUsd > 0 && activeTargetRate > bcvUsd) ? (activeTargetRate / bcvUsd) : 1;
+    const spreadPct = (ratio - 1) * 100;
+    return { bcvUsd, bcvEur, binance, fixedRate, mode, rounding, activeTargetRate, ratio, spreadPct };
+  }
+
+  function computePublicBcvPrice(baseUsd, overrides = null) {
+    const base = Math.max(0, Number(baseUsd) || 0);
+    const ctx = getPricingContext(overrides);
+    const exactBcv = base * ctx.ratio;
+    const publishedBcv = ctx.ratio > 1.0001
+      ? applyPriceRounding(exactBcv, ctx.rounding)
+      : (Math.round(base * 100) / 100);
+    const bsAmount = publishedBcv * ctx.bcvUsd;
+    return { baseUsd: base, exactBcv, publishedBcv, bsAmount, ctx };
+  }
+
+  function computeRealProfitFromBcvTotal(totalBcvUsd, costoBaseUsd) {
+    const ctx = getPricingContext();
+    const totalBs = Number(totalBcvUsd || 0) * ctx.bcvUsd;
+    const realRevUsd = (ctx.activeTargetRate > 0 && ctx.ratio > 1.0001)
+      ? (totalBs / ctx.activeTargetRate)
+      : Number(totalBcvUsd || 0);
+    return realRevUsd - Number(costoBaseUsd || 0);
+  }
+
+  function getRoundingShortLabel(mode) {
+    if (mode === 'ceil_int') return 'Redondeo ↑ $1';
+    if (mode === 'round_int') return 'Redondeo $1';
+    if (mode === 'round_half') return 'Redondeo $0.50';
+    if (mode === 'exact') return 'Exacto';
+    return 'Redondeo ↑ $0.50';
+  }
+
+  function renderRatesReferenceUI() {
+    const ctx = getPricingContext();
+    const fmt = (v) => v > 0 ? formatBsVE(v) : 'Consultando...';
+
+    // Dashboard strip
+    const dUsd = document.getElementById('dash-ref-bcv-usd');
+    if (dUsd) dUsd.textContent = fmt(ctx.bcvUsd);
+    const dEur = document.getElementById('dash-ref-bcv-eur');
+    if (dEur) dEur.textContent = fmt(ctx.bcvEur);
+    const dBin = document.getElementById('dash-ref-binance');
+    if (dBin) dBin.textContent = fmt(ctx.binance);
+
+    const dActLbl = document.getElementById('dash-active-rate-label');
+    const dActVal = document.getElementById('dash-active-rate-val');
+    const dActSub = document.getElementById('dash-active-rate-spread');
+    if (dActLbl) {
+      dActLbl.textContent = ctx.mode === 'manual' && ctx.fixedRate > 0
+        ? '🔒 Tasa Fija Tienda'
+        : (ctx.mode === 'bcv_direct' ? '💵 Modo 1:1 BCV' : '⚡ Ajuste Auto Binance');
+    }
+    if (dActVal) dActVal.textContent = fmt(ctx.activeTargetRate);
+    if (dActSub) {
+      dActSub.textContent = ctx.ratio > 1.0001
+        ? `+${ctx.spreadPct.toFixed(1)}% · ${getRoundingShortLabel(ctx.rounding)}`
+        : 'Sin brecha (1:1 BCV)';
+    }
+
+    // Config & Nube reference cards
+    const cUsd = document.getElementById('cfg-ref-bcv-usd');
+    if (cUsd) cUsd.textContent = fmt(ctx.bcvUsd);
+    const cEur = document.getElementById('cfg-ref-bcv-eur');
+    if (cEur) cEur.textContent = fmt(ctx.bcvEur);
+    const cBin = document.getElementById('cfg-ref-binance');
+    if (cBin) cBin.textContent = fmt(ctx.binance);
+
+    const updEl = document.getElementById('cfg-rates-updated-at');
+    if (updEl && state.config.ratesUpdatedLabel) {
+      updEl.textContent = `Actualizado: ${state.config.ratesUpdatedLabel} · tu tasa fija nunca se borra`;
+    }
+
+    renderRatesLivePreview();
+  }
+
+  function renderRatesLivePreview() {
+    const tbody = document.getElementById('rates-live-preview-tbody');
+    if (!tbody) return;
+
+    const modeEl = document.getElementById('cfg-pricing-mode');
+    const fixedEl = document.getElementById('cfg-fixed-rate-bs');
+    const roundEl = document.getElementById('cfg-price-rounding');
+
+    const overrides = {};
+    if (modeEl && modeEl.value) overrides.pricingMode = modeEl.value;
+    if (fixedEl) overrides.tasaFijaTienda = parseFloat(String(fixedEl.value || '0').replace(',', '.')) || 0;
+    if (roundEl && roundEl.value) overrides.priceRoundingMode = roundEl.value;
+
+    const ctx = getPricingContext(overrides);
+    const badge = document.getElementById('cfg-rates-factor-badge');
+    if (badge) {
+      badge.textContent = ctx.ratio > 1.0001
+        ? `Ajuste: +${ctx.spreadPct.toFixed(1)}% (Tasa ${ctx.activeTargetRate.toFixed(2)} ÷ BCV ${ctx.bcvUsd.toFixed(2)})`
+        : `Sin recargo (1:1 BCV · Bs. ${ctx.bcvUsd.toFixed(2)})`;
+    }
+
+    const sampleProds = (state.products || []).slice(0, 6);
+    if (sampleProds.length === 0) {
+      const demo = computePublicBcvPrice(25, overrides);
+      tbody.innerHTML = `
+        <tr>
+          <td>Ejemplo (Lámpara $25 Base)</td>
+          <td>$25.00</td>
+          <td>$${demo.exactBcv.toFixed(2)} BCV</td>
+          <td><strong style="color:var(--ty-primary);">$${demo.publishedBcv.toFixed(2)} BCV</strong></td>
+          <td><strong>${formatBsVE(demo.bsAmount)}</strong></td>
+        </tr>
+      `;
+      return;
+    }
+
+    tbody.innerHTML = sampleProds.map(p => {
+      const pr = computePublicBcvPrice(p.precioUSD, overrides);
+      return `
+        <tr>
+          <td><strong>${escapeHtmlAdmin(p.nombre)}</strong></td>
+          <td>$${pr.baseUsd.toFixed(2)}</td>
+          <td style="color:var(--text-muted);">$${pr.exactBcv.toFixed(2)}</td>
+          <td><strong style="color:var(--ty-primary); font-size:0.9rem;">$${pr.publishedBcv.toFixed(2)} BCV</strong></td>
+          <td><strong>${formatBsVE(pr.bsAmount)}</strong></td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function updateProductBcvLivePreview() {
+    const bar = document.getElementById('prod-bcv-live-preview');
+    const inp = document.getElementById('prod-price-usd');
+    if (!bar || !inp) return;
+    const base = parseFloat(String(inp.value || '0').replace(',', '.')) || 0;
+    const pr = computePublicBcvPrice(base);
+    bar.innerHTML = `💡 En la tienda pública se mostrará ajustado a: <strong>$${pr.publishedBcv.toFixed(2)} BCV</strong> (${formatBsVE(pr.bsAmount)} · ${getRoundingShortLabel(pr.ctx.rounding)})`;
+  }
+
+  async function saveRatesPolicyToCloud() {
+    const mode = document.getElementById('cfg-pricing-mode')?.value || 'manual';
+    const fixedRaw = parseFloat(String(document.getElementById('cfg-fixed-rate-bs')?.value || '0').replace(',', '.')) || 0;
+    const rounding = document.getElementById('cfg-price-rounding')?.value || 'ceil_half';
+
+    if (mode === 'manual' && fixedRaw <= 0) {
+      showToast('Escribe una Tasa Fija en Bs mayor a 0 (ej. 1100) o elige modo Automático.', 'error');
+      return;
+    }
+
+    state.config.pricingMode = mode;
+    state.config.tasaFijaTienda = fixedRaw;
+    state.config.priceRoundingMode = rounding;
+    saveState();
+    renderAllAdminModules();
+
+    const ctx = getPricingContext();
+    showToast(`Tasa de tienda guardada (${formatBsVE(ctx.activeTargetRate)} · ${getRoundingShortLabel(rounding)}). Sincronizando nube...`, 'success');
+
+    if (state.config.sheetsApiUrl) {
+      const jobs = [
+        syncWithSheets('update_config', { key: 'pricingMode', value: mode }, true),
+        syncWithSheets('update_config', { key: 'tasaFijaTienda', value: fixedRaw }, true),
+        syncWithSheets('update_config', { key: 'priceRoundingMode', value: rounding }, true),
+        syncWithSheets('update_config', { key: 'rateBCV', value: Number(state.config.rateBCV || 939.56) }, true)
+      ];
+      if (Number(state.config.rateBCVEuro) > 0) {
+        jobs.push(syncWithSheets('update_config', { key: 'rateBCVEuro', value: Number(state.config.rateBCVEuro) }, true));
+      }
+      if (Number(state.config.rateBinance) > 0) {
+        jobs.push(syncWithSheets('update_config', { key: 'rateBinance', value: Number(state.config.rateBinance) }, true));
+      }
+      await Promise.all(jobs).catch(() => {});
+      showToast('☁️ Tasa Fija y Redondeo sincronizados en la tienda pública.', 'success');
+    }
+  }
+
+  // ============================================================================
+  // RUBROS / CATEGORÍAS BASE + PERSONALIZADOS Y CÓDIGOS SKU ÚNICOS
+  // ============================================================================
+  const DEFAULT_CATEGORIES_ADMIN = [
+    'Esmaltes Semipermanentes',
+    'Geles',
+    'Herramientas',
+    'Preparadores',
+    'Cejas y Pestañas',
+    'Pinceles',
+    'Limas',
+    'Tips Uñas Jelly y Softgel',
+    'Press ON',
+    'Uñas Postizas Decoradas',
+    'Decoraciones',
+    'Kits',
+    'Otros'
+  ];
+
+  const SKU_CATEGORY_PREFIXES = {
+    'Esmaltes Semipermanentes': 'ESM',
+    'Esmaltes y Geles': 'ESM',
+    'Geles': 'GEL',
+    'Herramientas': 'HER',
+    'Preparadores': 'PREP',
+    'Cejas y Pestañas': 'CEJ',
+    'Pinceles': 'PIN',
+    'Pinceles y Herramientas': 'PIN',
+    'Limas': 'LIM',
+    'Tips Uñas Jelly y Softgel': 'TIP',
+    'Tips y Extensiones': 'TIP',
+    'Press ON': 'PON',
+    'Uñas Postizas Decoradas': 'UPO',
+    'Decoraciones': 'DEC',
+    'Decoración': 'DEC',
+    'Kits': 'KIT',
+    'Líquidos y Preparación': 'LIQ',
+    'Pestañas y Belleza': 'PES',
+    'Otros': 'YOLO'
+  };
+
+  function normalizeCategoryKeyAdmin(name) {
+    return String(name || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function sanitizeCategoryNameAdmin(raw) {
+    return String(raw || '')
+      .replace(/[<>"'`\\]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 40);
+  }
+
+  function getAllCategoriesAdmin() {
+    const list = [];
+    const seen = new Set();
+    const pushUnique = (cat) => {
+      const clean = sanitizeCategoryNameAdmin(cat);
+      if (!clean) return;
+      const k = normalizeCategoryKeyAdmin(clean);
+      if (!seen.has(k)) {
+        seen.add(k);
+        list.push(clean);
+      }
+    };
+    DEFAULT_CATEGORIES_ADMIN.forEach(pushUnique);
+    if (state.config && Array.isArray(state.config.customCategories)) {
+      state.config.customCategories.forEach(pushUnique);
+    }
+    (state.products || []).forEach(p => { if (p && p.categoria) pushUnique(p.categoria); });
+    return list;
+  }
+
+  function populateAdminCategorySelect(selectedVal = '') {
+    const sel = document.getElementById('prod-category');
+    if (!sel) return;
+    const prevVal = selectedVal || sel.value;
+    const cats = getAllCategoriesAdmin();
+    sel.innerHTML = cats.map(c => `<option value="${escapeHtmlAdmin(c)}">${escapeHtmlAdmin(c)}</option>`).join('');
+    if (prevVal && cats.includes(prevVal)) {
+      sel.value = prevVal;
+    }
+  }
+
+  function getCategorySkuPrefix(category) {
+    if (SKU_CATEGORY_PREFIXES[category]) return SKU_CATEGORY_PREFIXES[category];
+    const ascii = String(category || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z]/g, '')
+      .toUpperCase()
+      .slice(0, 3);
+    return ascii.length >= 2 ? ascii : 'YOLO';
+  }
+
+  function generateUniqueProductSKU(category, currentProducts = []) {
+    const prefix = getCategorySkuPrefix(category);
+    const regex = new RegExp(`^${prefix}-(\\d{3,})$`, 'i');
+
+    let highestNum = 0;
+    (currentProducts || []).forEach(p => {
+      if (p && p.sku) {
+        const match = p.sku.trim().match(regex);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          if (num > highestNum) highestNum = num;
+        }
+      }
+    });
+
+    let nextNum = highestNum + 1;
+    let candidateSKU = `${prefix}-${String(nextNum).padStart(3, '0')}`;
+
+    // Doble verificación para garantizar que sea 100% irrepetible
+    const existingSkus = new Set((currentProducts || []).map(p => (p.sku || '').toUpperCase()));
+    const existingIds = new Set((currentProducts || []).map(p => (p.id || '').toUpperCase()));
+    while (existingSkus.has(candidateSKU.toUpperCase()) || existingIds.has(('TY-' + candidateSKU).toUpperCase())) {
+      nextNum++;
+      candidateSKU = `${prefix}-${String(nextNum).padStart(3, '0')}`;
+    }
+
+    return candidateSKU;
+  }
+
+  // Generador de IDs únicos basado en el máximo numérico existente (nunca length + 1, inmune a eliminaciones)
+  function generateUniqueRecordId(prefix, records = [], padLen = 3) {
+    const cleanPrefix = String(prefix || 'TY-PROD').replace(/-+$/, '');
+    const regex = new RegExp(`^${cleanPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-(\\d+)$`, 'i');
+    const existingIds = new Set();
+    let maxNum = 0;
+
+    (records || []).forEach(r => {
+      const rid = String((r && r.id) || '').trim();
+      if (!rid) return;
+      existingIds.add(rid.toUpperCase());
+      const m = rid.match(regex);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (!isNaN(n) && n > maxNum) maxNum = n;
+      }
+    });
+
+    let nextNum = maxNum + 1;
+    let candidate = `${cleanPrefix}-${String(nextNum).padStart(padLen, '0')}`;
+    while (existingIds.has(candidate.toUpperCase())) {
+      nextNum++;
+      candidate = `${cleanPrefix}-${String(nextNum).padStart(padLen, '0')}`;
+    }
+    return candidate;
+  }
+
+
+
+  // ============================================================================
+  // SEGURIDAD & MULTI-USUARIO CON PIN INDIVIDUAL CIFRADO (SHA-256 EN LA NUBE)
+  // ============================================================================
+  const ADMIN_USERS = {
+    carlos: {
+      id: 'carlos',
+      name: '👑 Carlos Morillo (Dueño / Fundador)',
+      role: 'Dirección General & Propietario',
+      pin: '1234'
+    },
+    iyasely: {
+      id: 'iyasely',
+      name: '👑 Iyasely Beltran (Dueña / Fundadora)',
+      role: 'Dirección General & Propietaria',
+      pin: '1234'
+    },
+    moises: {
+      id: 'moises',
+      name: '👤 Moisés González (Soporte Técnico & Dev)',
+      role: 'Administrador de Sistemas & Dev',
+      pin: '2026'
+    }
+  };
+  // Compatibilidad con sesiones previas
+  ADMIN_USERS.yaceli = ADMIN_USERS.iyasely;
+
+  function sha256HexAdmin(str) {
+    const utf8 = unescape(encodeURIComponent(String(str)));
+    const rightRotate = (v, amt) => (v >>> amt) | (v << (32 - amt));
+    const maxWord = Math.pow(2, 32);
+    const words = [];
+    const bitLen = utf8.length * 8;
+    const hash = sha256HexAdmin._h || (sha256HexAdmin._h = []);
+    const k = sha256HexAdmin._k || (sha256HexAdmin._k = []);
+    if (hash.length === 0) {
+      let primeCounter = 0;
+      const isComp = {};
+      for (let cand = 2; primeCounter < 64; cand++) {
+        if (!isComp[cand]) {
+          for (let i = 0; i < 313; i += cand) isComp[i] = cand;
+          if (primeCounter < 8) hash[primeCounter] = (Math.pow(cand, 0.5) * maxWord) | 0;
+          k[primeCounter++] = (Math.pow(cand, 1 / 3) * maxWord) | 0;
+        }
+      }
+    }
+    const h = hash.slice(0);
+    let padStr = utf8 + '\x80';
+    while ((padStr.length % 64) !== 56) padStr += '\x00';
+    for (let i = 0; i < padStr.length; i++) {
+      words[i >> 2] |= padStr.charCodeAt(i) << ((3 - (i % 4)) * 8);
+    }
+    words[words.length] = (bitLen / maxWord) | 0;
+    words[words.length] = bitLen | 0;
+    for (let j = 0; j < words.length;) {
+      const w = words.slice(j, j += 16);
+      const oldH = h.slice(0);
+      for (let i = 0; i < 64; i++) {
+        const w15 = w[i - 15], w2 = w[i - 2];
+        const a = h[0], e = h[4];
+        const t1 = h[7]
+          + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25))
+          + ((e & h[5]) ^ ((~e) & h[6]))
+          + k[i]
+          + (w[i] = (i < 16) ? w[i] : (
+            w[i - 16]
+            + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3))
+            + w[i - 7]
+            + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))
+          ) | 0);
+        const t2 = (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22))
+          + ((a & h[1]) ^ (a & h[2]) ^ (h[1] & h[2]));
+        h.unshift((t1 + t2) | 0);
+        h[4] = (h[4] + t1) | 0;
+        h.pop();
+      }
+      for (let i = 0; i < 8; i++) h[i] = (h[i] + oldH[i]) | 0;
+    }
+    let out = '';
+    for (let i = 0; i < 8; i++) {
+      for (let j = 3; j >= 0; j--) {
+        const b = (h[i] >> (j * 8)) & 255;
+        out += (b < 16 ? '0' : '') + b.toString(16);
+      }
+    }
+    return out;
+  }
+
+  function normalizePinUserIdAdmin(uid) {
+    const k = String(uid || 'carlos').toLowerCase().trim();
+    if (k === 'yaceli') return 'iyasely';
+    return (k === 'carlos' || k === 'iyasely' || k === 'moises') ? k : 'carlos';
+  }
+
+  function hashUserPinAdmin(userId, rawPin) {
+    const uid = normalizePinUserIdAdmin(userId);
+    return 'sha256:' + sha256HexAdmin(`TY_YOLO_PIN_V23:${uid}:${String(rawPin || '').trim()}`);
+  }
+
+  function verifyUserPinAdmin(userId, enteredPin) {
+    const uid = normalizePinUserIdAdmin(userId);
+    const cleanPin = String(enteredPin || '').trim();
+    if (!cleanPin) return false;
+    const hashes = (state.config && state.config.userPinHashes && typeof state.config.userPinHashes === 'object')
+      ? state.config.userPinHashes
+      : {};
+    // Si este usuario ya personalizó su PIN, SOLO vale su hash actual (nunca 1234 ni 2026)
+    if (hashes[uid]) {
+      return hashUserPinAdmin(uid, cleanPin) === hashes[uid];
+    }
+    const userObj = ADMIN_USERS[uid] || ADMIN_USERS.carlos;
+    return cleanPin === userObj.pin;
+  }
+
+  function syncGalleriesFallbackAdmin() {
+    try {
+      const map = {};
+      (state.products || []).forEach(p => {
+        if (p && p.id && Array.isArray(p.galeria) && p.galeria.length > 0) {
+          map[p.id] = p.galeria.filter(Boolean);
+        }
+      });
+      syncWithSheets('update_config', { key: 'PRODUCT_GALLERIES_JSON', value: JSON.stringify(map) }, true);
+    } catch (e) {}
+  }
+
+  function checkAuthentication() {
+    const isAuth = sessionStorage.getItem(PIN_SESSION_KEY);
+    const pinModal = document.getElementById('pin-lock-modal');
+    if (!pinModal) return;
+
+    const activeUserId = normalizePinUserIdAdmin(sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'carlos');
+    const profileNameEl = document.getElementById('admin-profile-name');
+    if (profileNameEl && ADMIN_USERS[activeUserId]) {
+      profileNameEl.textContent = ADMIN_USERS[activeUserId].name;
+    }
+
+    if (isAuth === 'true') {
+      pinModal.style.display = 'none';
+    } else {
+      pinModal.style.display = 'flex';
+      const userSelect = document.getElementById('select-admin-user');
+      if (userSelect) userSelect.value = activeUserId;
+      const input = document.getElementById('input-admin-pin');
+      if (input) {
+        input.value = '';
+        input.focus();
+      }
+    }
+  }
+
+  async function handleUnlock() {
+    const userSelect = document.getElementById('select-admin-user');
+    const selectedUserId = normalizePinUserIdAdmin(userSelect ? userSelect.value : 'carlos');
+    const userObj = ADMIN_USERS[selectedUserId] || ADMIN_USERS.carlos;
+
+    const input = document.getElementById('input-admin-pin');
+    const unlockBtn = document.getElementById('btn-unlock-pin');
+    const enteredPin = input ? input.value.trim() : '';
+    if (!enteredPin) {
+      showToast('Ingresa tu PIN personal.', 'error');
+      return;
+    }
+
+    let valid = verifyUserPinAdmin(selectedUserId, enteredPin);
+    if (!valid && state.config.sheetsApiUrl) {
+      // Consultar una vez en la nube por si el PIN se cambió recientemente en otro dispositivo
+      if (unlockBtn) { unlockBtn.disabled = true; unlockBtn.textContent = '⏳ Verificando PIN...'; }
+      try { await syncCatalogFromCloudAdmin(true); } catch (e) {}
+      valid = verifyUserPinAdmin(selectedUserId, enteredPin);
+      if (unlockBtn) { unlockBtn.disabled = false; unlockBtn.textContent = '🔓 Ingresar al Sistema'; }
+    }
+
+    if (valid) {
+      sessionStorage.setItem(PIN_SESSION_KEY, 'true');
+      sessionStorage.setItem('TY_ADMIN_ACTIVE_USER', selectedUserId);
+      const profileNameEl = document.getElementById('admin-profile-name');
+      if (profileNameEl) profileNameEl.textContent = userObj.name;
+      document.getElementById('pin-lock-modal').style.display = 'none';
+      showToast(`¡Bienvenido, ${userObj.name}!`, "success");
+      renderAllAdminModules();
+    } else {
+      showToast(`PIN incorrecto para ${userObj.name}.`, "error");
+      if (input) {
+        input.value = '';
+        input.focus();
+      }
+    }
+  }
+
+  function handleLockSession() {
+    sessionStorage.removeItem(PIN_SESSION_KEY);
+    try { localStorage.removeItem('TY_ADMIN_EDIT_HANDOFF'); } catch (e) {}
+    checkAuthentication();
+  }
+
+  // ============================================================================
+  // CARGA, SEED DATA Y PERSISTENCIA DE DATOS
+  // ============================================================================
+  function loadState() {
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        state.products = parsed.products || [];
+        state.orders = parsed.orders || [];
+        state.quotes = parsed.quotes || [];
+        state.finances = parsed.finances || [];
+        state.clients = parsed.clients || [];
+        state.config = parsed.config || {};
+      }
+    } catch (e) {
+      console.error("Error al cargar datos en admin:", e);
+    }
+
+    // Configuración por defecto permanente
+    if (!state.config.sheetsApiUrl || state.config.sheetsApiUrl.trim() === '') {
+      state.config.sheetsApiUrl = DEFAULT_SHEETS_URL;
+    }
+    if (!state.config.adminPin) {
+      state.config.adminPin = '2026';
+    }
+    if (!state.config.rateBCV) {
+      state.config.rateBCV = 939.56;
+    }
+    if (!state.config.rateBCVEuro) {
+      state.config.rateBCVEuro = 1013.59;
+    }
+    if (!state.config.rateBinance) {
+      state.config.rateBinance = 1061.26;
+    }
+    if (state.config.tasaFijaTienda === undefined) {
+      state.config.tasaFijaTienda = 0;
+    }
+    if (!state.config.pricingMode) {
+      state.config.pricingMode = Number(state.config.tasaFijaTienda) > 0 ? 'manual' : 'auto_binance';
+    }
+    if (!state.config.priceRoundingMode) {
+      state.config.priceRoundingMode = 'ceil_half';
+    }
+
+    // Seed de Manicuristas / CRM si está vacío para dar valor inmediato (solo primera vez)
+    const clientsSeeded = localStorage.getItem('TY_CLIENTS_SEEDED');
+    if (!state.clients || (!clientsSeeded && state.clients.length === 0)) {
+      state.clients = [
+        {
+          id: "CLI-001",
+          nombre: "Andrea Gómez",
+          telefono: "0414-6123456",
+          salonNegocio: "Glow Nails Studio",
+          zonaMaracaibo: "Bella Vista, Av. 4",
+          nivelFidelidad: "VIP Oro (15% desc.)",
+          totalPedidos: 18,
+          totalCompradoUSD: 420.00,
+          instagram: "@glownails.mcbo"
+        },
+        {
+          id: "CLI-002",
+          nombre: "Valentina Morales",
+          telefono: "0424-7890123",
+          salonNegocio: "Valentina Morales Nail Academy",
+          zonaMaracaibo: "Calle 72 / 5 de Julio",
+          nivelFidelidad: "Academia / Mayorista (15% desc.)",
+          totalPedidos: 24,
+          totalCompradoUSD: 680.00,
+          instagram: "@valentinamoralesacademy"
+        },
+        {
+          id: "CLI-003",
+          nombre: "Dayana Barboza",
+          telefono: "0412-3456789",
+          salonNegocio: "Dayana Nails & Spa",
+          zonaMaracaibo: "Delicias Norte",
+          nivelFidelidad: "VIP Plata (10% desc.)",
+          totalPedidos: 12,
+          totalCompradoUSD: 295.00,
+          instagram: "@dayananails.spa"
+        },
+        {
+          id: "CLI-004",
+          nombre: "Karla Rincón",
+          telefono: "0416-5551234",
+          salonNegocio: "Karla Acrílicas Studio",
+          zonaMaracaibo: "San Francisco",
+          nivelFidelidad: "Manicurista Frecuente (5% desc.)",
+          totalPedidos: 8,
+          totalCompradoUSD: 185.00,
+          instagram: "@karla.acrilicas"
+        },
+        {
+          id: "CLI-005",
+          nombre: "Sofía Martínez",
+          telefono: "0414-2223344",
+          salonNegocio: "Nails & Lashes By Sofi",
+          zonaMaracaibo: "La Lago",
+          nivelFidelidad: "VIP Plata (10% desc.)",
+          totalPedidos: 9,
+          totalCompradoUSD: 230.00,
+          instagram: "@nailsbysofi.ve"
+        }
+      ];
+      localStorage.setItem('TY_CLIENTS_SEEDED', 'true');
+      saveState();
+    }
+
+    updateCloudIndicator();
+  }
+
+  function saveState() {
+    try {
+      const existing = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      existing.products = state.products;
+      existing.orders = state.orders;
+      existing.quotes = state.quotes;
+      existing.finances = state.finances;
+      existing.clients = state.clients;
+      existing.config = state.config;
+      existing.savedAt = new Date().toISOString();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(existing));
+    } catch (e) {
+      console.warn("No se pudo guardar en admin:", e);
+    }
+  }
+  const saveData = saveState;
+
+  function updateCloudIndicator() {
+    const pill = document.getElementById('topbar-cloud-pill');
+    const text = document.getElementById('topbar-cloud-text');
+    if (!pill || !text) return;
+
+    if (state.config.sheetsApiUrl && state.config.sheetsApiUrl.trim() !== '') {
+      pill.className = 'cloud-admin-pill online';
+      text.textContent = 'Sheets Conectado';
+    } else {
+      pill.className = 'cloud-admin-pill';
+      text.textContent = 'Almacenamiento Local';
+    }
+  }
+
+  function normalizeSheetProduct(r) {
+    if (!r) return null;
+    if (r.id && r.nombre !== undefined) {
+      if (!Array.isArray(r.galeria) && r.Galeria_JSON) {
+        try {
+          const pg = JSON.parse(String(r.Galeria_JSON));
+          if (Array.isArray(pg) && pg.length > 0) r.galeria = pg.filter(Boolean);
+        } catch (e) {}
+      }
+      return r;
+    }
+    let colores = [];
+    if (r.Colores_JSON) {
+      try {
+        const parsed = JSON.parse(String(r.Colores_JSON));
+        if (Array.isArray(parsed)) colores = parsed;
+      } catch (e) {}
+    }
+    let galeria = [];
+    if (r.Galeria_JSON) {
+      try {
+        const parsedG = JSON.parse(String(r.Galeria_JSON));
+        if (Array.isArray(parsedG)) galeria = parsedG.map(u => String(u || '').trim()).filter(Boolean);
+      } catch (e) {}
+    } else if (Array.isArray(r.galeria)) {
+      galeria = r.galeria.map(u => String(u || '').trim()).filter(Boolean);
+    }
+    let img = String(r.Imagen_URL || r.imagenURL || 'logo-yolo.png').trim();
+    if (img === 'assets/logo-yolo.jpeg' || img === 'logo-yolo.jpeg') img = 'logo-yolo.png';
+    const obj = {
+      id: String(r.ID_Producto || r.id || ('TY-PROD-' + Date.now())).trim(),
+      sku: String(r.SKU || r.sku || '').trim(),
+      nombre: String(r.Nombre || r.nombre || '').trim(),
+      categoria: String(r.Categoria || r.categoria || 'Otros').trim(),
+      descripcion: String(r.Descripcion || r.descripcion || '').trim(),
+      precioUSD: Number(r.Precio_Venta_USD !== undefined ? r.Precio_Venta_USD : (r.precioUSD || 0)),
+      costoUSD: Number(r.Costo_USD !== undefined ? r.Costo_USD : (r.costoUSD || 0)),
+      stockActual: Number(r.Stock_Actual !== undefined ? r.Stock_Actual : (r.stockActual || 0)),
+      stockMinimo: Number(r.Stock_Minimo !== undefined ? r.Stock_Minimo : (r.stockMinimo || 5)),
+      unidad: String(r.Unidad || r.unidad || 'Unidad').trim(),
+      destacado: String(r.Destacado || r.destacado || 'NO').trim(),
+      activo: String(r.Activo || r.activo || 'SI').trim(),
+      imagenURL: img
+    };
+    if (colores.length > 0) obj.colores = colores;
+    if (galeria.length > 0) obj.galeria = galeria;
+    return obj;
+  }
+
+  function compressImageAdmin(file, callback) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function (evt) {
+      const img = new Image();
+      img.onload = function () {
+        const canvas = document.createElement('canvas');
+        const MAX_DIM = 900;
+        let width = img.width;
+        let height = img.height;
+        if (width > height) {
+          if (width > MAX_DIM) { height = Math.round(height * (MAX_DIM / width)); width = MAX_DIM; }
+        } else {
+          if (height > MAX_DIM) { width = Math.round(width * (MAX_DIM / height)); height = MAX_DIM; }
+        }
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        callback(canvas.toDataURL('image/jpeg', 0.84));
+      };
+      img.src = evt.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function parseItemsSummaryFromSheet(itemsText) {
+    if (Array.isArray(itemsText)) return itemsText;
+    const raw = String(itemsText || '').trim();
+    if (!raw) return [];
+    return raw.split(/\s*;\s*/).map(chunk => {
+      const m = chunk.match(/^(\d+)\s*x\s+(.+?)(?:\s*\(\$(\d+(?:\.\d+)?)\))?$/i);
+      if (m) {
+        const qty = Number(m[1]) || 1;
+        const nombre = m[2].trim();
+        const precio = m[3] ? Number(m[3]) : 0;
+        const prodMatch = (state.products || []).find(p => p.nombre && nombre.toLowerCase().includes(p.nombre.toLowerCase()));
+        const costo = prodMatch ? Number(prodMatch.costoUSD || 0) : 0;
+        return {
+          id: prodMatch ? prodMatch.id : null,
+          nombre,
+          qty,
+          quantity: qty,
+          precio,
+          precioUSD: precio,
+          costo,
+          total: precio * qty
+        };
+      }
+      return { id: null, nombre: chunk, qty: 1, quantity: 1, precio: 0, precioUSD: 0, costo: 0, total: 0 };
+    }).filter(i => i.nombre);
+  }
+
+  function normalizeSheetOrder(r) {
+    if (!r) return null;
+    if (r.id && r.cliente !== undefined && Array.isArray(r.items)) return r;
+    const id = String(r.ID_Pedido || r.id || '').trim();
+    if (!id) return null;
+    const modalidad = String(r.Modalidad_Entrega || r.tipoEntrega || r.modalidadEntrega || '').trim();
+    const notas = String(r.Notas || r.notas || '').trim();
+    const isDirect = id.startsWith('VTA-') || id.startsWith('TY-POS-') ||
+      modalidad.toLowerCase().includes('venta directa') ||
+      modalidad.toLowerCase().includes('mostrador') ||
+      notas.toLowerCase().includes('venta directa');
+
+    let canal = r.canalVenta || '';
+    if (!canal && isDirect) {
+      const mCanal = (modalidad + ' ' + notas).match(/Canal:\s*([^|\]]+)/i);
+      if (mCanal) canal = mCanal[1].trim();
+      else if (modalidad.toLowerCase().includes('whatsapp')) canal = 'WhatsApp';
+      else if (modalidad.toLowerCase().includes('tel')) canal = 'Teléfono';
+      else if (modalidad.toLowerCase().includes('instagram')) canal = 'Instagram';
+      else canal = 'Presencial';
+    } else if (!canal) {
+      canal = 'Tienda Web';
+    }
+
+    const items = Array.isArray(r.items) ? r.items : parseItemsSummaryFromSheet(r.Items_Detalle || r.itemsResumen || '');
+    const totalUSD = Number(r.Total_USD !== undefined ? r.Total_USD : (r.totalUSD || 0));
+    const subtotalUSD = Number(r.Subtotal_USD !== undefined ? r.Subtotal_USD : (r.subtotalUSD || totalUSD));
+    const totalBs = Number(r.Total_Bs !== undefined ? r.Total_Bs : (r.totalBs || (totalUSD * Number(state.config.rateBCV || 887.30))));
+    const fechaRaw = r.Fecha || r.fecha || '';
+    const fechaIso = parseLocalDate(fechaRaw) ? getLocalDateISO(parseLocalDate(fechaRaw)) : getLocalDateISO();
+    const costoTotalUSD = items.reduce((s, it) => s + (Number(it.costo || 0) * Number(it.qty || it.quantity || 1)), 0);
+
+    return {
+      id,
+      fecha: fechaIso,
+      cliente: String(r.Cliente || r.cliente || 'Clienta').trim(),
+      telefono: String(r.Telefono || r.telefono || '').trim(),
+      salon: String(r.Salon_Negocio || r.salon || '').trim(),
+      tipoEntrega: modalidad || (isDirect ? `Venta Directa (${canal})` : 'Delivery'),
+      direccion: String(r.Direccion || r.direccion || '').trim(),
+      deliveryCoords: String(r.Coordenadas_GPS || r.deliveryCoords || '').trim(),
+      metodoPago: normalizePaymentAccount(r.Metodo_Pago || r.metodoPago || 'Pago Móvil'),
+      referenciaPago: String(r.Referencia_Pago || r.referenciaPago || '').trim(),
+      subtotalUSD,
+      descuentoUSD: Number(r.Descuento_USD || r.descuentoUSD || 0),
+      costoDeliveryUSD: Number(r.Delivery_USD || r.costoDeliveryUSD || 0),
+      totalUSD,
+      totalBs,
+      costoTotalUSD,
+      gananciaEstUSD: Math.max(0, totalUSD - costoTotalUSD),
+      estado: String(r.Estado || r.estado || 'Confirmado').trim(),
+      notas,
+      origen: isDirect ? 'directa' : 'web',
+      canalVenta: canal,
+      items
+    };
+  }
+
+  function normalizeSheetFinance(r) {
+    if (!r) return null;
+    if (r.id && r.cuentaMetodo !== undefined && r.montoUSD !== undefined) return r;
+    const id = String(r.ID_Movimiento || r.id || '').trim();
+    if (!id) return null;
+    const fechaRaw = r.Fecha || r.fecha || '';
+    const fechaIso = parseLocalDate(fechaRaw) ? getLocalDateISO(parseLocalDate(fechaRaw)) : getLocalDateISO();
+    const acct = normalizePaymentAccount(r.Cuenta || r.cuentaMetodo || r.cuenta || 'Pago Móvil');
+    const montoUSD = Number(r.Monto_USD !== undefined ? r.Monto_USD : (r.montoUSD || 0));
+    const rate = Number(r.Tasa_BCV || r.tasaBCV || state.config.rateBCV || 887.30);
+    const montoBs = Number(r.Monto_Bs !== undefined ? r.Monto_Bs : (r.montoBs || (montoUSD * rate)));
+    const clienteNom = String(r.Cliente || r.clienteNombre || r.cliente || '').trim();
+    return {
+      id,
+      fecha: fechaIso,
+      tipo: String(r.Tipo || r.tipo || 'Ingreso').trim(),
+      categoria: String(r.Categoria || r.categoria || 'Venta Insumos').trim(),
+      descripcion: String(r.Descripcion || r.descripcion || '').trim(),
+      cuentaMetodo: acct,
+      cuenta: acct,
+      montoUSD,
+      montoBs,
+      tasaBCV: rate,
+      idReferencia: String(r.Referencia || r.idReferencia || r.referencia || '').trim(),
+      referencia: String(r.Referencia || r.idReferencia || r.referencia || '').trim(),
+      clienteNombre: clienteNom || null,
+      cliente: clienteNom || ''
+    };
+  }
+
+  function normalizeSheetClient(r) {
+    if (!r) return null;
+    if (r.id && r.nombre !== undefined && r.salonNegocio !== undefined) return r;
+    const nombre = String(r.Nombre || r.nombre || '').trim();
+    const telefono = String(r.Telefono || r.telefono || '').trim();
+    if (!nombre && !telefono) return null;
+    return {
+      id: String(r.ID_Cliente || r.id || ('CLI-' + Date.now())).trim(),
+      nombre: nombre || 'Clienta',
+      telefono,
+      instagram: String(r.Instagram || r.instagram || '').trim(),
+      salonNegocio: String(r.Salon_Negocio || r.salonNegocio || '').trim(),
+      zonaMaracaibo: String(r.Zona_Maracaibo || r.zonaMaracaibo || 'Maracaibo').trim(),
+      totalPedidos: Number(r.Total_Pedidos || r.totalPedidos || 1),
+      totalCompradoUSD: Number(r.Total_Comprado_USD || r.totalCompradoUSD || 0),
+      nivelFidelidad: String(r.Nivel_Fidelidad || r.nivelFidelidad || 'Manicurista').trim(),
+      notas: String(r.Notas || r.notas || '').trim()
+    };
+  }
+
+  function mergeRecordsById(localArr, cloudArr, keyFn = (x) => x.id) {
+    const map = new Map();
+    (localArr || []).forEach(item => {
+      const k = keyFn(item);
+      if (k) map.set(k, item);
+    });
+    (cloudArr || []).forEach(item => {
+      const k = keyFn(item);
+      if (!k) return;
+      const existing = map.get(k);
+      if (existing) {
+        // Preservar campos locales enriquecidos (como items con IDs/costos exactos o voucher)
+        map.set(k, Object.assign({}, item, {
+          items: (Array.isArray(existing.items) && existing.items.length > 0 && existing.items.some(i => i.id)) ? existing.items : item.items,
+          voucherImg: existing.voucherImg || item.voucherImg || null,
+          costoTotalUSD: existing.costoTotalUSD !== undefined ? existing.costoTotalUSD : item.costoTotalUSD,
+          gananciaEstUSD: existing.gananciaEstUSD !== undefined ? existing.gananciaEstUSD : item.gananciaEstUSD,
+          origen: existing.origen || item.origen,
+          canalVenta: existing.canalVenta || item.canalVenta,
+          hora: existing.hora || item.hora
+        }));
+      } else {
+        map.set(k, item);
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => {
+      const da = parseLocalDate(a.fecha)?.getTime() || 0;
+      const db = parseLocalDate(b.fecha)?.getTime() || 0;
+      if (db !== da) return db - da;
+      return String(b.id || '').localeCompare(String(a.id || ''));
+    });
+  }
+
+  async function syncCatalogFromCloudAdmin(silent = true) {
+    const res = await syncWithSheets('get_all_data');
+    if (res && res.success && res.data && Number(res.data.storageVersion || 0) >= 2) {
+      if (Array.isArray(res.data.inventario) && res.data.inventario.length > 0) {
+        state.products = res.data.inventario.map(normalizeSheetProduct).filter(Boolean);
+      }
+      if (Array.isArray(res.data.pedidos) && res.data.pedidos.length > 0) {
+        const cloudOrders = res.data.pedidos.map(normalizeSheetOrder).filter(Boolean);
+        state.orders = mergeRecordsById(state.orders, cloudOrders, o => o.id);
+      }
+      if (Array.isArray(res.data.finanzas) && res.data.finanzas.length > 0) {
+        const cloudFin = res.data.finanzas.map(normalizeSheetFinance).filter(Boolean);
+        state.finances = mergeRecordsById(state.finances, cloudFin, f => f.id);
+      }
+      if (Array.isArray(res.data.clientes) && res.data.clientes.length > 0) {
+        const cloudClients = res.data.clientes.map(normalizeSheetClient).filter(Boolean);
+        state.clients = mergeRecordsById(state.clients, cloudClients, c => (c.telefono || c.id || c.nombre).replace(/\D/g, '') || c.id);
+      }
+      if (res.data.config && typeof res.data.config === 'object') {
+        const cc = res.data.config;
+        if (cc.pricingMode) state.config.pricingMode = String(cc.pricingMode);
+        if (cc.tasaFijaTienda !== undefined && cc.tasaFijaTienda !== '') {
+          state.config.tasaFijaTienda = Math.max(0, Number(cc.tasaFijaTienda) || 0);
+        }
+        if (cc.priceRoundingMode) state.config.priceRoundingMode = String(cc.priceRoundingMode);
+        if (Number(cc.rateBCVEuro) > 0 && !state.config.rateBCVEuro) state.config.rateBCVEuro = Number(cc.rateBCVEuro);
+        if (Number(cc.rateBinance) > 0 && !state.config.rateBinance) state.config.rateBinance = Number(cc.rateBinance);
+        if (cc.whatsappNumber) state.config.whatsappNumber = String(cc.whatsappNumber);
+        if (cc.USER_PIN_HASHES_JSON) {
+          try {
+            const parsedHashes = JSON.parse(String(cc.USER_PIN_HASHES_JSON));
+            if (parsedHashes && typeof parsedHashes === 'object') {
+              state.config.userPinHashes = parsedHashes;
+            }
+          } catch (e) {}
+        }
+        if (cc.CUSTOM_CATEGORIES_JSON) {
+          try {
+            const parsedCats = JSON.parse(String(cc.CUSTOM_CATEGORIES_JSON));
+            if (Array.isArray(parsedCats)) {
+              state.config.customCategories = parsedCats.map(sanitizeCategoryNameAdmin).filter(Boolean);
+              populateAdminCategorySelect();
+            }
+          } catch (e) {}
+        }
+        if (cc.PRODUCT_GALLERIES_JSON) {
+          try {
+            const galMap = JSON.parse(String(cc.PRODUCT_GALLERIES_JSON));
+            if (galMap && typeof galMap === 'object') {
+              state.products.forEach(p => {
+                if ((!Array.isArray(p.galeria) || p.galeria.length === 0) && Array.isArray(galMap[p.id]) && galMap[p.id].length > 0) {
+                  p.galeria = galMap[p.id].filter(Boolean);
+                }
+              });
+            }
+          } catch (e) {}
+        }
+      }
+      saveState();
+      renderAllAdminModules();
+      if (!silent) showToast('☁️ Inventario, ventas, caja y clientas sincronizados desde la nube.', 'success');
+      return true;
+    }
+    return false;
+  }
+
+  // ============================================================================
+  // SINCRONIZACIÓN PERMANENTE CON GOOGLE SHEETS
+  // ============================================================================
+  async function syncWithSheets(action, payload = null, silent = false) {
+    const apiUrl = state.config.sheetsApiUrl || DEFAULT_SHEETS_URL;
+    if (!apiUrl || !apiUrl.startsWith('http')) {
+      return { success: false, offline: true, message: "URL de Google Apps Script no configurada." };
+    }
+
+    state.isSyncing = true;
+    if (!silent && action !== 'get_all_data') {
+      showToast("Sincronizando con Google Sheets...", "info");
+    }
+
+    try {
+      const requestOptions = {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: action,
+          data: payload || {}
+        })
+      };
+
+      const res = await fetch(apiUrl, requestOptions);
+      const json = await res.json();
+      state.isSyncing = false;
+
+      if (json.success) {
+        if (!silent && action !== 'get_all_data' && action !== 'upload_photo') {
+          showToast("¡Sincronizado con la nube exitosamente!", "success");
+        }
+        return { success: true, data: json.data };
+      } else {
+        if (!silent && action !== 'get_all_data') {
+          showToast("Respuesta de Sheets: " + (json.error || "Operación procesada"), "info");
+        }
+        return { success: false, error: json.error };
+      }
+    } catch (err) {
+      state.isSyncing = false;
+      console.warn("Sync Sheets (fallback offline):", err);
+      return { success: false, offline: true, error: String(err && err.message || err) };
+    }
+  }
+
+  // ============================================================================
+  // RENDERIZADO DE TODOS LOS MÓDULOS
+  // ============================================================================
+  function renderAllAdminModules() {
+    renderRatesReferenceUI();
+    renderAdminDashboard();
+    renderSalesModule();
+    renderAdminOrders();
+    renderAdminQuotes();
+    renderFinancesTable();
+    renderInventoryTable();
+    renderClientsGrid();
+    populateAdminCategorySelect();
+    loadSettingsInputs();
+  }
+
+  function isSaleVoided(o) {
+    const st = String(o && o.estado || '').toLowerCase();
+    return st === 'cancelado' || st === 'anulada' || st === 'anulado' || !!o.anulada;
+  }
+
+  function isSaleEffective(o) {
+    if (!o || isSaleVoided(o)) return false;
+    if (o.origen === 'directa') return true;
+    const st = String(o.estado || '').toLowerCase();
+    return st !== 'pendiente';
+  }
+
+  function computeSaleCostUSD(sale) {
+    if (typeof sale.costoTotalUSD === 'number' && !isNaN(sale.costoTotalUSD) && sale.costoTotalUSD > 0) {
+      return sale.costoTotalUSD;
+    }
+    return (sale.items || []).reduce((sum, it) => {
+      const qty = Number(it.qty || it.quantity || 1);
+      let unitCost = Number(it.costo || it.costoUSD || 0);
+      if (!unitCost && it.id) {
+        const prod = (state.products || []).find(p => p.id === it.id);
+        if (prod) unitCost = Number(prod.costoUSD || 0);
+      }
+      return sum + (unitCost * qty);
+    }, 0);
+  }
+
+  // DASHBOARD GENERAL
+  function renderAdminDashboard() {
+    const rate = Number(state.config.rateBCV || 887.30);
+
+    const effectiveSales = (state.orders || []).filter(isSaleEffective);
+    const salesFromOrdersUSD = effectiveSales.reduce((sum, o) => sum + Number(o.totalUSD || 0), 0);
+
+    // Sumar ingresos manuales independientes en Libro Diario (no vinculados a un pedido/venta ya contado)
+    const linkedSaleIds = new Set(effectiveSales.map(o => o.id));
+    const standaloneIncomeUSD = (state.finances || [])
+      .filter(f => f.tipo === 'Ingreso' && !linkedSaleIds.has(f.saleId) && !linkedSaleIds.has(f.idReferencia))
+      .reduce((sum, f) => sum + Number(f.montoUSD || 0), 0);
+
+    const totalSalesUSD = salesFromOrdersUSD + standaloneIncomeUSD;
+    const totalSalesBs = totalSalesUSD * rate;
+
+    const salesCogsUSD = effectiveSales.reduce((sum, o) => sum + computeSaleCostUSD(o), 0);
+    const manualCostsUSD = (state.finances || [])
+      .filter(f => f.tipo === 'Costo')
+      .reduce((sum, f) => sum + Number(f.montoUSD || 0), 0);
+    const totalCosts = Math.max(salesCogsUSD, manualCostsUSD);
+
+    const totalExpenses = (state.finances || [])
+      .filter(f => f.tipo === 'Gasto' || f.tipo === 'Fiscal')
+      .reduce((sum, f) => sum + Number(f.montoUSD || 0), 0);
+
+    const netProfitUSD = totalSalesUSD - (totalCosts + totalExpenses);
+    const profitMargin = totalSalesUSD > 0 ? ((netProfitUSD / totalSalesUSD) * 100).toFixed(1) : 0;
+
+    const webOrders = (state.orders || []).filter(o => o.origen !== 'directa');
+    const activeOrders = webOrders.filter(o => !isSaleVoided(o) && o.estado !== 'Entregado').length;
+    const deliveredOrders = effectiveSales.length;
+    const lowStockCount = state.products.filter(p => p.stockActual <= (p.stockMinimo || 5)).length;
+
+    // Actualizar KPIs del Dashboard
+    const salesUsdEl = document.getElementById('kpi-total-sales-usd');
+    if (salesUsdEl) salesUsdEl.textContent = `$${totalSalesUSD.toFixed(2)}`;
+    const salesBsEl = document.getElementById('kpi-total-sales-bs');
+    if (salesBsEl) salesBsEl.textContent = formatBsVE(totalSalesBs);
+    const profitUsdEl = document.getElementById('kpi-net-profit-usd');
+    if (profitUsdEl) profitUsdEl.textContent = `$${netProfitUSD.toFixed(2)}`;
+    const marginEl = document.getElementById('kpi-profit-margin');
+    if (marginEl) marginEl.textContent = `Margen neto: ${profitMargin}%`;
+
+    const activeCountEl = document.getElementById('kpi-active-orders-count');
+    if (activeCountEl) activeCountEl.textContent = activeOrders;
+    const deliveredCountEl = document.getElementById('kpi-orders-delivered-count');
+    if (deliveredCountEl) deliveredCountEl.textContent = `${deliveredOrders} ventas efectivas`;
+    const lowStockEl = document.getElementById('kpi-low-stock-count');
+    if (lowStockEl) lowStockEl.textContent = lowStockCount;
+
+    // Balances de Cajas y Cuentas
+    renderAccountsBalance();
+
+    // Pedidos Recientes
+    renderRecentOrders();
+
+    // Barra visual de finanzas
+    renderFinanceBars(totalSalesUSD, totalCosts, totalExpenses);
+  }
+
+  function renderAccountsBalance() {
+    const container = document.getElementById('dashboard-accounts-container');
+    if (!container) return;
+
+    const rate = Number(state.config.rateBCV || 887.30);
+    const accounts = [
+      { name: '📲 Pago Móvil (Bs)', key: 'Pago Móvil' },
+      { name: '💵 Efectivo $', key: 'Efectivo $' },
+      { name: '🟡 Binance Pay ($)', key: 'Binance' },
+      { name: '🏦 Zelle ($)', key: 'Zelle' }
+    ];
+
+    container.innerHTML = accounts.map(acc => {
+      const balanceUSD = (state.finances || [])
+        .filter(f => normalizePaymentAccount(f.cuentaMetodo || f.cuenta) === acc.key)
+        .reduce((sum, f) => {
+          if (f.tipo === 'Ingreso') return sum + Number(f.montoUSD || 0);
+          if (f.tipo === 'Gasto' || f.tipo === 'Costo' || f.tipo === 'Fiscal' || f.tipo === 'Retiro') return sum - Number(f.montoUSD || 0);
+          return sum;
+        }, 0);
+
+      const balanceBs = balanceUSD * rate;
+
+      return `
+        <div class="account-card-mini">
+          <h5 class="account-name">${acc.name}</h5>
+          <span class="account-bal-usd">$${balanceUSD.toFixed(2)}</span>
+          <span class="account-bal-bs">${formatBsVE(balanceBs)}</span>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderRecentOrders() {
+    const container = document.getElementById('dashboard-recent-orders-container');
+    if (!container) return;
+
+    const recents = state.orders.slice(0, 4);
+    if (recents.length === 0) {
+      container.innerHTML = `<p style="font-size: 0.85rem; color: var(--text-muted); text-align: center; padding: 12px;">No hay pedidos registrados aún.</p>`;
+      return;
+    }
+
+    container.innerHTML = recents.map(o => `
+      <div class="recent-order-item">
+        <div>
+          <span class="recent-order-client">${o.cliente}</span>
+          <span class="recent-order-meta">#${o.id} • ${o.tipoEntrega}</span>
+        </div>
+        <div style="text-align: right;">
+          <strong style="color: var(--ty-primary);">$${Number(o.totalUSD).toFixed(2)}</strong>
+          <div><span class="status-badge status-${(o.estado || 'Pendiente').replace(/\s+/g, '-')}">${o.estado || 'Pendiente'}</span></div>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function renderFinanceBars(income, costs, expenses) {
+    const container = document.getElementById('dashboard-finance-bars');
+    if (!container) return;
+
+    const total = Math.max(income, costs + expenses, 1);
+    const inPct = Math.min(100, Math.round((income / total) * 100));
+    const costPct = Math.min(100, Math.round((costs / total) * 100));
+    const expPct = Math.min(100, Math.round((expenses / total) * 100));
+
+    container.innerHTML = `
+      <div class="fin-bar-item">
+        <div class="fin-bar-labels">
+          <span>🟢 Ingresos por Ventas de Insumos</span>
+          <strong>$${income.toFixed(2)} (${inPct}%)</strong>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill fill-in" style="width: ${inPct}%"></div>
+        </div>
+      </div>
+
+      <div class="fin-bar-item">
+        <div class="fin-bar-labels">
+          <span>🔴 Costo de Mercancía e Insumos</span>
+          <strong>$${costs.toFixed(2)} (${costPct}%)</strong>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill fill-cost" style="width: ${costPct}%"></div>
+        </div>
+      </div>
+
+      <div class="fin-bar-item">
+        <div class="fin-bar-labels">
+          <span>🟠 Gastos Operativos (Delivery, Empaques, Publicidad)</span>
+          <strong>$${expenses.toFixed(2)} (${expPct}%)</strong>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill fill-exp" style="width: ${expPct}%"></div>
+        </div>
+      </div>
+    `;
+  }
+
+  // GESTIÓN DE PEDIDOS
+  function renderAdminOrders(filterStatus = 'all') {
+    const container = document.getElementById('admin-orders-container');
+    if (!container) return;
+
+    const counts = {
+      all: state.orders.length,
+      pending: state.orders.filter(o => o.estado === 'Pendiente').length,
+      confirmed: state.orders.filter(o => o.estado === 'Confirmado').length,
+      prep: state.orders.filter(o => o.estado === 'En Preparación').length,
+      delivery: state.orders.filter(o => o.estado === 'En Delivery').length,
+      delivered: state.orders.filter(o => o.estado === 'Entregado').length
+    };
+
+    const countAllEl = document.getElementById('count-filter-all');
+    if (countAllEl) countAllEl.textContent = counts.all;
+    const countPendEl = document.getElementById('count-filter-pending');
+    if (countPendEl) countPendEl.textContent = counts.pending;
+    const countConfEl = document.getElementById('count-filter-confirmed');
+    if (countConfEl) countConfEl.textContent = counts.confirmed;
+    const countPrepEl = document.getElementById('count-filter-prep');
+    if (countPrepEl) countPrepEl.textContent = counts.prep;
+    const countDelivEl = document.getElementById('count-filter-delivery');
+    if (countDelivEl) countDelivEl.textContent = counts.delivery;
+    const countDvdEl = document.getElementById('count-filter-delivered');
+    if (countDvdEl) countDvdEl.textContent = counts.delivered;
+
+    const pendingHeaderBadge = document.getElementById('admin-orders-pending-count');
+    if (pendingHeaderBadge) pendingHeaderBadge.textContent = counts.pending + counts.confirmed;
+
+    let filtered = state.orders;
+    if (filterStatus !== 'all') {
+      filtered = state.orders.filter(o => o.estado === filterStatus);
+    }
+
+    if (filtered.length === 0) {
+      container.innerHTML = `
+        <div style="text-align: center; padding: 40px; background: var(--bg-surface); border-radius: var(--radius-lg); border: 1px dashed var(--border-light);">
+          <span style="font-size: 2.4rem;">📦</span>
+          <p style="font-weight: 700; margin-top: 8px;">No hay pedidos en este estado.</p>
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = filtered.map(order => {
+      const rate = Number(state.config.rateBCV || 887.30);
+      const totalBs = Number(order.totalUSD) * rate;
+      const clientName = order.cliente || order.clientName || 'Cliente';
+      const orderDate = order.fecha || order.date || '';
+      const delType = order.tipoEntrega || order.deliveryType || 'Delivery';
+      const clientAddr = order.direccion || order.clientAddress || '';
+      const phone = order.telefono || order.clientPhone || '';
+      const payMethod = order.metodoPago || order.paymentMethod || 'Pago Móvil';
+      const payRef = order.referenciaPago || order.paymentRef || '';
+      const payBank = order.bancoOrigen || order.paymentBank || '';
+      const voucher = order.voucherImg || null;
+
+      // Enlace de Google Maps para el conductor en vehículo
+      let navUrl = order.deliveryNavUrl || null;
+      if (!navUrl) {
+        const rawCoords = order.deliveryCoords || (clientAddr && /(-?\d{1,2}\.\d+)[,\s]+(-?\d{1,3}\.\d+)/.test(clientAddr) ? clientAddr : null);
+        if (rawCoords) {
+          navUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(rawCoords)}`;
+        }
+      }
+
+      return `
+        <div class="admin-order-card">
+          <div class="admin-order-card-header">
+            <div>
+              <span class="order-id-badge">#${order.id}</span>
+              <strong style="margin-left: 8px; font-size: 1.05rem;">${clientName}</strong>
+              <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 2px;">
+                📅 ${orderDate} • 📍 ${delType} ${clientAddr ? `(${clientAddr})` : ''}
+              </div>
+            </div>
+            <div style="text-align: right;">
+              <span class="status-badge status-${(order.estado || 'Pendiente').replace(/\s+/g, '-')}">${order.estado || 'Pendiente'}</span>
+              <div style="font-size: 1.15rem; font-weight: 800; color: var(--ty-primary); margin-top: 4px;">
+                $${Number(order.totalUSD).toFixed(2)}
+              </div>
+              <div style="font-size: 0.76rem; color: var(--text-secondary);">
+                Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </div>
+            </div>
+          </div>
+
+          <div class="admin-order-body">
+            <div class="order-items-compact">
+              <strong>Insumos:</strong> ${order.items ? order.items.map(i => `${i.qty || i.quantity || 1}x ${i.nombre}`).join(', ') : 'Insumos de uñas'}
+            </div>
+            <div class="order-payment-meta">
+              <span>💳 <strong>Pago:</strong> ${payMethod}</span>
+              ${payRef ? `<span>🔖 <strong>Ref:</strong> ${payRef}</span>` : ''}
+              ${payBank ? `<span>🏦 <strong>Banco:</strong> ${payBank}</span>` : ''}
+              ${phone ? `<span>📱 <strong>WhatsApp:</strong> ${phone}</span>` : ''}
+            </div>
+          </div>
+
+          <div class="admin-order-footer">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <label style="font-size: 0.8rem; font-weight: 700;">Cambiar Estado:</label>
+              <select class="select-order-status" data-order-id="${order.id}" style="padding: 5px 8px; font-size: 0.8rem; border-radius: 6px;">
+                <option value="Pendiente" ${order.estado === 'Pendiente' ? 'selected' : ''}>⏳ Pendiente</option>
+                <option value="Confirmado" ${order.estado === 'Confirmado' ? 'selected' : ''}>✅ Confirmado</option>
+                <option value="En Preparación" ${order.estado === 'En Preparación' ? 'selected' : ''}>📦 En Preparación</option>
+                <option value="En Delivery" ${order.estado === 'En Delivery' ? 'selected' : ''}>🚚 En Delivery</option>
+                <option value="Entregado" ${order.estado === 'Entregado' ? 'selected' : ''}>🎉 Entregado</option>
+                <option value="Cancelado" ${order.estado === 'Cancelado' ? 'selected' : ''}>❌ Cancelado</option>
+              </select>
+            </div>
+
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              ${navUrl ? `
+                <a href="${navUrl}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="padding: 6px 12px; font-size: 0.8rem; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; background: #0f9d58; color: #fff;" title="Abrir ruta directa en Google Maps para el chofer">
+                  🚗 Ruta en Maps
+                </a>
+              ` : ''}
+              ${voucher ? `
+                <button class="btn-secondary" style="padding: 6px 12px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 4px; border-color: var(--ty-primary); font-weight: 700;" data-action="view-voucher" data-order-id="${order.id}">
+                  📸 Ver Comprobante
+                </button>
+              ` : ''}
+              <button class="btn-whatsapp-outline" style="padding: 6px 12px; font-size: 0.8rem;" data-action="notify-client" data-order-id="${order.id}">
+                📲 Notificar
+              </button>
+              <button class="btn-secondary" style="padding: 6px 12px; font-size: 0.8rem;" data-action="print-ticket" data-order-id="${order.id}">
+                📄 Comprobante
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    // Escuchadores
+    container.querySelectorAll('.select-order-status').forEach(select => {
+      select.addEventListener('change', () => {
+        const orderId = select.dataset.orderId;
+        const newStatus = select.value;
+        const order = state.orders.find(o => o.id === orderId);
+        if (order) {
+          order.estado = newStatus;
+          saveState();
+          renderAdminDashboard();
+          renderSalesModule();
+          renderAdminOrders(filterStatus);
+          showToast(`Pedido #${orderId} actualizado a "${newStatus}"`, "success");
+
+          if (state.config.sheetsApiUrl) {
+            syncWithSheets('update_order_status', { orderId: orderId, newStatus: newStatus });
+          }
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-action="view-voucher"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const order = state.orders.find(o => o.id === btn.dataset.orderId);
+        if (order && order.voucherImg) {
+          const viewer = document.getElementById('modal-voucher-viewer');
+          const img = document.getElementById('voucher-viewer-img');
+          const title = document.getElementById('voucher-viewer-title');
+          const ref = document.getElementById('voucher-viewer-ref');
+          if (viewer && img) {
+            img.src = order.voucherImg;
+            if (title) title.textContent = `📸 Comprobante • Pedido #${order.id} (${order.cliente || order.clientName || 'Cliente'})`;
+            if (ref) ref.textContent = `Método: ${order.metodoPago || order.paymentMethod || 'Pago'} • Ref: ${order.referenciaPago || order.paymentRef || 'S/R'}`;
+            viewer.style.display = 'flex';
+          }
+        } else {
+          showToast("Este pedido no contiene captura de comprobante.", "info");
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-action="notify-client"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const order = state.orders.find(o => o.id === btn.dataset.orderId);
+        if (order && order.telefono) {
+          let cleanPhone = order.telefono.replace(/\D/g, '');
+          if (!cleanPhone.startsWith('58')) cleanPhone = '58' + cleanPhone.replace(/^0+/, '');
+          
+          let text = `✨ *¡Hola ${order.cliente}!* Te escribimos de *Tiendas Yolo®*.\n`;
+          text += `Tu pedido *#${order.id}* se encuentra actualmente en estado: *${(order.estado || 'Confirmado').toUpperCase()}*.\n`;
+          if (order.estado === 'En Delivery') {
+            text += `🚚 El repartidor ya va en ruta hacia tu dirección: ${order.direccion}.\n`;
+          } else if (order.estado === 'Confirmado') {
+            text += `✅ Hemos confirmado tu pago de $${Number(order.totalUSD).toFixed(2)}. ¡Gracias por tu compra!\n`;
+          }
+          text += `\n_¡Gracias por preferir a Tiendas Yolo®!_ ✨`;
+
+          window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`, '_blank');
+        } else {
+          showToast("El pedido no tiene un número de teléfono válido.", "error");
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-action="print-ticket"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const order = state.orders.find(o => o.id === btn.dataset.orderId);
+        if (order) {
+          showQuoteModal({
+            id: order.id,
+            fecha: order.fecha,
+            cliente: order.cliente,
+            telefono: order.telefono,
+            salonAcademia: order.instagram || "Cliente Tiendas Yolo",
+            items: order.items,
+            subtotalUSD: order.subtotalUSD
+          });
+        }
+      });
+    });
+  }
+
+  // COTIZACIONES PRO
+  function renderAdminQuotes(query = '') {
+    const tbody = document.getElementById('quotes-table-body');
+    if (!tbody) return;
+
+    let filtered = state.quotes || [];
+    if (query.trim() !== '') {
+      const q = query.toLowerCase();
+      filtered = filtered.filter(it => 
+        (it.id && it.id.toLowerCase().includes(q)) ||
+        (it.cliente && it.cliente.toLowerCase().includes(q)) ||
+        (it.telefono && it.telefono.includes(q))
+      );
+    }
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:20px; color:var(--text-muted);">No hay cotizaciones registradas. Genera una desde el carrito web o con el botón "+ Nueva Cotización Formal".</td></tr>`;
+      return;
+    }
+
+    const rate = Number(state.config.rateBCV || 887.30);
+
+    tbody.innerHTML = filtered.map(quote => {
+      const totalUSD = Number(quote.subtotalUSD || quote.totalUSD || 0);
+      const totalBs = totalUSD * rate;
+      const itemsCount = quote.items ? quote.items.length : 0;
+      const quoteDate = quote.fecha || quote.date || (quote.createdAt ? new Date(quote.createdAt).toLocaleDateString('es-VE') : new Date().toLocaleDateString('es-VE'));
+      const quoteClient = quote.cliente || quote.clientName || 'Cliente / Manicurista';
+      const quotePhone = quote.telefono || quote.clientPhone || '-';
+
+      return `
+        <tr>
+          <td><span class="order-id-badge">${quote.id}</span></td>
+          <td>${quoteDate}</td>
+          <td><strong>${quoteClient}</strong></td>
+          <td>${quotePhone}</td>
+          <td>${itemsCount} insumos</td>
+          <td><strong>$${totalUSD.toFixed(2)}</strong></td>
+          <td>Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+          <td>
+            <button class="btn-primary" style="padding:4px 8px; font-size:0.75rem;" data-action="view-quote" data-id="${quote.id}">
+              📄 Ver / Imprimir
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    tbody.querySelectorAll('[data-action="view-quote"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const q = (state.quotes || []).find(it => it.id === btn.dataset.id);
+        if (q) showQuoteModal(q);
+      });
+    });
+  }
+
+  // Filtro de fechas contables (100% hora local Venezuela — sin desfase UTC)
+  function matchesDatePeriod(dateStr, period, customFrom = '', customTo = '') {
+    if (!period || period === 'all') return true;
+    const d = parseLocalDate(dateStr);
+    if (!d) return true;
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+    if (period === 'today') {
+      return d.getTime() === todayStart.getTime();
+    } else if (period === 'week') {
+      const day = now.getDay();
+      const diffToMon = (day === 0 ? -6 : 1) - day;
+      const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMon);
+      const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6, 23, 59, 59, 999);
+      return d >= monday && d <= sunday;
+    } else if (period === 'month') {
+      return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+    } else if (period === 'year') {
+      return d.getFullYear() === now.getFullYear();
+    } else if (period === 'custom') {
+      if (customFrom && customTo) {
+        const from = parseLocalDate(customFrom);
+        const to = parseLocalDate(customTo);
+        if (from && to) {
+          to.setHours(23, 59, 59, 999);
+          return d >= from && d <= to;
+        }
+      }
+      return true;
+    }
+    return true;
+  }
+
+  function matchesFinancePeriod(dateStr, period) {
+    return matchesDatePeriod(dateStr, period, state.financeCustomFrom, state.financeCustomTo);
+  }
+
+  // FINANZAS MULTIDIVISA & LIBRO DIARIO
+  function renderFinancesTable(filterQuery = '') {
+    const tbody = document.getElementById('finances-table-body');
+    if (!tbody) return;
+
+    const rate = Number(state.config.rateBCV || 887.30);
+
+    // Período contable seleccionado
+    const period = state.financeDatePeriod || 'today';
+    const periodFinances = (state.finances || []).filter(f => matchesFinancePeriod(f.fecha, period));
+
+    const calcAccountBalance = (accKey) => periodFinances
+      .filter(f => normalizePaymentAccount(f.cuentaMetodo || f.cuenta) === accKey)
+      .reduce((s, f) => f.tipo === 'Ingreso' ? s + Number(f.montoUSD || 0) : s - Number(f.montoUSD || 0), 0);
+
+    // Balances Multi-divisa en el período
+    const pmUSD = calcAccountBalance('Pago Móvil');
+    const pmBs = pmUSD * rate;
+    const cashUSD = calcAccountBalance('Efectivo $');
+    const binanceUSD = calcAccountBalance('Binance');
+    const zelleUSD = calcAccountBalance('Zelle');
+
+    const curPmUsdEl = document.getElementById('cur-pm-usd');
+    if (curPmUsdEl) curPmUsdEl.textContent = `$${pmUSD.toFixed(2)}`;
+    const curPmBsEl = document.getElementById('cur-pm-bs');
+    if (curPmBsEl) curPmBsEl.textContent = formatBsVE(pmBs);
+
+    const curCashUsdEl = document.getElementById('cur-cash-usd');
+    if (curCashUsdEl) curCashUsdEl.textContent = `$${cashUSD.toFixed(2)}`;
+    const curBinanceUsdEl = document.getElementById('cur-binance-usd');
+    if (curBinanceUsdEl) curBinanceUsdEl.textContent = `$${binanceUSD.toFixed(2)}`;
+    const curZelleUsdEl = document.getElementById('cur-zelle-usd');
+    if (curZelleUsdEl) curZelleUsdEl.textContent = `$${zelleUSD.toFixed(2)}`;
+
+    // Resumen de Ganancias y Margen en el período
+    const totalIn = periodFinances.filter(f => f.tipo === 'Ingreso').reduce((s, f) => s + Number(f.montoUSD || 0), 0);
+    const totalCogs = periodFinances.filter(f => f.tipo === 'Costo').reduce((s, f) => s + Number(f.montoUSD || 0), 0);
+    const totalExpenses = periodFinances.filter(f => f.tipo === 'Gasto').reduce((s, f) => s + Number(f.montoUSD || 0), 0);
+    const totalFiscal = periodFinances.filter(f => f.tipo === 'Fiscal' || f.categoria === 'Impuestos y Fiscal').reduce((s, f) => s + Number(f.montoUSD || 0), 0);
+    const net = totalIn - (totalCogs + totalExpenses + totalFiscal);
+    const netPct = totalIn > 0 ? ((net / totalIn) * 100).toFixed(1) : 0;
+
+    const inValEl = document.getElementById('fin-pill-in-val');
+    if (inValEl) inValEl.textContent = `$${totalIn.toFixed(2)}`;
+    const cogsValEl = document.getElementById('fin-pill-cogs-val');
+    if (cogsValEl) cogsValEl.textContent = `$${totalCogs.toFixed(2)}`;
+    const outValEl = document.getElementById('fin-pill-out-val');
+    if (outValEl) outValEl.textContent = `$${totalExpenses.toFixed(2)}`;
+    const netValEl = document.getElementById('fin-pill-net-val');
+    if (netValEl) netValEl.textContent = `$${net.toFixed(2)}`;
+    const netPctEl = document.getElementById('fin-pill-net-pct');
+    if (netPctEl) netPctEl.textContent = `Margen: ${netPct}%`;
+
+    // Gráfico Visual de Balance y Flujo
+    renderFinancesVisualChart(totalIn, totalCogs, totalExpenses, totalFiscal, net);
+
+    // Desglose de Gastos por Categoría
+    renderExpenseCategoryBreakdown(totalCogs + totalExpenses + totalFiscal);
+
+    // Filtro de Tabla
+    let filtered = periodFinances;
+    if (filterQuery.trim() !== '') {
+      const q = filterQuery.toLowerCase();
+      filtered = filtered.filter(f => 
+        (f.descripcion && f.descripcion.toLowerCase().includes(q)) ||
+        (f.categoria && f.categoria.toLowerCase().includes(q)) ||
+        (f.cuentaMetodo && f.cuentaMetodo.toLowerCase().includes(q)) ||
+        (f.id && f.id.toLowerCase().includes(q))
+      );
+    }
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:20px; color:var(--text-muted);">No hay movimientos financieros registrados.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(f => {
+      let typeBadge = '🟢 Ingreso';
+      let typeColor = '#10b981';
+      if (f.tipo === 'Costo') { typeBadge = '🔴 Costo Mercancía'; typeColor = '#ef4444'; }
+      if (f.tipo === 'Gasto') { typeBadge = '🟠 Gasto Operativo'; typeColor = '#f59e0b'; }
+      if (f.tipo === 'Fiscal') { typeBadge = '🟣 Gasto Fiscal'; typeColor = '#8b5cf6'; }
+      if (f.tipo === 'Retiro') { typeBadge = '🔵 Retiro Utilidad'; typeColor = '#3b82f6'; }
+
+      const clientTag = (f.clienteNombre || f.cliente)
+        ? `<div style="font-size:0.74rem; color:var(--ty-primary); font-weight:700; margin-top:2px;">👤 ${escapeHtmlAdmin(f.clienteNombre || f.cliente)}</div>`
+        : '';
+      const refTag = (f.idReferencia || f.referencia)
+        ? `<div style="font-size:0.72rem; color:var(--text-muted);">Ref: ${escapeHtmlAdmin(f.idReferencia || f.referencia)}</div>`
+        : '';
+
+      return `
+        <tr>
+          <td style="white-space:nowrap;">${formatDateVE(f.fecha)}</td>
+          <td><span class="order-id-badge" style="font-size:0.75rem;">${escapeHtmlAdmin(f.id)}</span></td>
+          <td style="white-space:nowrap;"><strong style="color:${typeColor};">${typeBadge}</strong></td>
+          <td>${escapeHtmlAdmin(f.categoria)}</td>
+          <td>${escapeHtmlAdmin(f.descripcion)}${clientTag}${refTag}</td>
+          <td style="white-space:nowrap;">${escapeHtmlAdmin(normalizePaymentAccount(f.cuentaMetodo || f.cuenta))}</td>
+          <td style="white-space:nowrap;"><strong style="color:${typeColor};">$${Number(f.montoUSD).toFixed(2)}</strong></td>
+          <td style="white-space:nowrap;">${formatBsVE(Number(f.montoBs || (f.montoUSD * rate)))}</td>
+          <td>
+            <button class="btn-micro" data-action="delete-finance" data-id="${f.id}" title="Eliminar registro">🗑️</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    tbody.querySelectorAll('[data-action="delete-finance"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (confirm("¿Estás seguro de eliminar este registro contable?")) {
+          state.finances = state.finances.filter(f => f.id !== btn.dataset.id);
+          saveState();
+          renderFinancesTable(filterQuery);
+          renderAdminDashboard();
+          showToast("Registro eliminado.", "info");
+        }
+      });
+    });
+  }
+
+  function renderExpenseCategoryBreakdown(totalOutflow) {
+    const container = document.getElementById('fin-expenses-category-breakdown');
+    if (!container) return;
+
+    const categories = {};
+    state.finances
+      .filter(f => f.tipo === 'Costo' || f.tipo === 'Gasto')
+      .forEach(f => {
+        const cat = f.categoria || 'Otro';
+        categories[cat] = (categories[cat] || 0) + Number(f.montoUSD || 0);
+      });
+
+    const entries = Object.entries(categories).sort((a, b) => b[1] - a[1]);
+    if (entries.length === 0) {
+      container.innerHTML = `<p style="font-size:0.85rem; color:var(--text-muted); text-align:center; padding:10px;">No hay egresos registrados.</p>`;
+      return;
+    }
+
+    container.innerHTML = entries.map(([cat, amount]) => {
+      const pct = totalOutflow > 0 ? ((amount / totalOutflow) * 100).toFixed(1) : 0;
+      return `
+        <div class="expense-cat-progress-item">
+          <div class="expense-cat-header">
+            <span>${cat}</span>
+            <span>$${amount.toFixed(2)} (${pct}%)</span>
+          </div>
+          <div class="expense-progress-bar-bg">
+            <div class="expense-progress-bar-fill" style="width: ${pct}%;"></div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderFinancesVisualChart(totalIn, totalCogs, totalExpenses, totalFiscal, net) {
+    const container = document.getElementById('fin-bar-chart-bars');
+    if (!container) return;
+
+    const maxVal = Math.max(totalIn, (totalCogs + totalExpenses + totalFiscal), Math.abs(net), 1);
+    const calcWidth = (val) => Math.min(100, Math.max(val > 0 ? 3 : 0, (Math.abs(val) / maxVal) * 100)).toFixed(0);
+
+    container.innerHTML = `
+      <div class="fin-bar-item">
+        <span class="fin-bar-label">📥 Ingresos (Ventas)</span>
+        <div class="fin-bar-track">
+          <div class="fin-bar-fill" style="width:${calcWidth(totalIn)}%; background:#10b981;"></div>
+        </div>
+        <span class="fin-bar-val" style="color:#10b981;">$${totalIn.toFixed(2)}</span>
+      </div>
+      <div class="fin-bar-item">
+        <span class="fin-bar-label">📦 Costo Mercancía</span>
+        <div class="fin-bar-track">
+          <div class="fin-bar-fill" style="width:${calcWidth(totalCogs)}%; background:#ef4444;"></div>
+        </div>
+        <span class="fin-bar-val" style="color:#ef4444;">$${totalCogs.toFixed(2)}</span>
+      </div>
+      <div class="fin-bar-item">
+        <span class="fin-bar-label">📤 Gastos Operativos</span>
+        <div class="fin-bar-track">
+          <div class="fin-bar-fill" style="width:${calcWidth(totalExpenses)}%; background:#f59e0b;"></div>
+        </div>
+        <span class="fin-bar-val" style="color:#f59e0b;">$${totalExpenses.toFixed(2)}</span>
+      </div>
+      <div class="fin-bar-item">
+        <span class="fin-bar-label">🟣 Gastos Fiscales</span>
+        <div class="fin-bar-track">
+          <div class="fin-bar-fill" style="width:${calcWidth(totalFiscal)}%; background:#8b5cf6;"></div>
+        </div>
+        <span class="fin-bar-val" style="color:#8b5cf6;">$${totalFiscal.toFixed(2)}</span>
+      </div>
+      <div class="fin-bar-item" style="border-top:1px dashed var(--border-light); padding-top:6px; margin-top:4px;">
+        <span class="fin-bar-label" style="font-weight:700;">💰 Utilidad Neta</span>
+        <div class="fin-bar-track">
+          <div class="fin-bar-fill" style="width:${calcWidth(net)}%; background:${net >= 0 ? 'linear-gradient(90deg, #10b981, #059669)' : '#ef4444'};"></div>
+        </div>
+        <span class="fin-bar-val" style="color:${net >= 0 ? '#10b981' : '#ef4444'}; font-size:0.95rem;">$${net.toFixed(2)}</span>
+      </div>
+    `;
+  }
+
+  // INVENTARIO CON SKU ÚNICO
+  function renderInventoryTable(query = '') {
+    const tbody = document.getElementById('inventory-table-body');
+    if (!tbody) return;
+
+    let filtered = state.products;
+    if (query.trim() !== '') {
+      const q = query.toLowerCase();
+      filtered = filtered.filter(p => 
+        p.nombre.toLowerCase().includes(q) ||
+        p.categoria.toLowerCase().includes(q) ||
+        (p.sku && p.sku.toLowerCase().includes(q))
+      );
+    }
+
+    tbody.innerHTML = filtered.map(prod => {
+      const baseUsd = Number(prod.precioUSD || 0);
+      const costUsd = Number(prod.costoUSD || 0);
+      const pr = computePublicBcvPrice(baseUsd);
+      const marginUSD = baseUsd - costUsd;
+      const marginPct = baseUsd > 0 ? ((marginUSD / baseUsd) * 100).toFixed(0) : 0;
+      
+      let stockColor = '#10b981';
+      let stockLabel = 'Normal';
+      if (prod.stockActual <= 0) {
+        stockColor = '#ef4444';
+        stockLabel = 'Agotado';
+      } else if (prod.stockActual <= (prod.stockMinimo || 5)) {
+        stockColor = '#f59e0b';
+        stockLabel = 'Stock Bajo';
+      }
+
+      const marginColor = marginUSD >= 0 ? '#10b981' : '#ef4444';
+      const marginSign = marginUSD >= 0 ? '+' : '-';
+      const marginAbs = Math.abs(marginUSD).toFixed(2);
+      const tonesCount = Array.isArray(prod.colores) ? prod.colores.length : 0;
+      const galCount = Array.isArray(prod.galeria) ? prod.galeria.length : 0;
+      const metaBadges = [
+        prod.unidad || 'Unidad',
+        tonesCount > 0 ? `🎨 ${tonesCount} ${tonesCount === 1 ? 'tono' : 'tonos'}` : '',
+        galCount > 0 ? `📷 +${galCount}` : ''
+      ].filter(Boolean).join(' · ');
+      return `
+        <tr>
+          <td>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <img src="${prod.imagenURL || 'logo-yolo.png'}" referrerpolicy="no-referrer" style="width:40px; height:40px; border-radius:8px; object-fit:cover; border:1px solid var(--border-light); flex-shrink:0;" onerror="this.onerror=null; this.src='logo-yolo.png'">
+              <div>
+                <strong>${prod.nombre}</strong>
+                <div style="font-size:0.74rem; color:var(--text-muted);">${metaBadges}</div>
+              </div>
+            </div>
+          </td>
+          <td>${prod.categoria}</td>
+          <td style="white-space:nowrap !important;">
+            <span class="sku-badge" style="font-family:monospace; font-size:0.84rem; font-weight:700; color:var(--ty-primary); background:var(--bg-subtle); padding:3px 8px; border-radius:4px; border:1px solid var(--border-rose); white-space:nowrap !important; display:inline-block;">
+              ${prod.sku || '-'}
+            </span>
+          </td>
+          <td style="white-space:nowrap;"><strong>$${baseUsd.toFixed(2)}</strong></td>
+          <td style="white-space:nowrap;">
+            <strong style="color:var(--ty-primary);">$${pr.publishedBcv.toFixed(2)} BCV</strong>
+            <div style="font-size:0.72rem; color:var(--text-secondary);">${formatBsVE(pr.bsAmount)}</div>
+          </td>
+          <td style="white-space:nowrap;">$${costUsd.toFixed(2)}</td>
+          <td style="white-space:nowrap;"><strong style="color:${marginColor};">${marginSign}$${marginAbs} (${marginPct}%)</strong></td>
+          <td>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <button class="btn-micro" data-action="stock-dec" data-id="${prod.id}">-</button>
+              <strong style="font-size:1.05rem;">${prod.stockActual}</strong>
+              <button class="btn-micro" data-action="stock-inc" data-id="${prod.id}">+</button>
+            </div>
+          </td>
+          <td><span style="font-weight:700; color:${stockColor};">● ${stockLabel}</span></td>
+          <td>
+            <div style="display:flex; gap:6px;">
+              <button class="btn-secondary" style="padding:4px 8px; font-size:0.75rem;" data-action="edit-product" data-id="${prod.id}">✏️ Editar</button>
+              <button class="btn-secondary" style="padding:4px 8px; font-size:0.75rem; color:#ef4444; border-color:rgba(239,68,68,0.3);" data-action="delete-product" data-id="${prod.id}" title="Eliminar Insumo">🗑️</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    tbody.querySelectorAll('[data-action="stock-inc"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const prod = state.products.find(p => p.id === btn.dataset.id);
+        if (prod) {
+          prod.stockActual += 1;
+          saveState();
+          renderInventoryTable(query);
+          if (state.config.sheetsApiUrl) {
+            syncWithSheets('update_stock', { productId: prod.id, newStock: prod.stockActual });
+          }
+        }
+      });
+    });
+
+    tbody.querySelectorAll('[data-action="stock-dec"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const prod = state.products.find(p => p.id === btn.dataset.id);
+        if (prod && prod.stockActual > 0) {
+          prod.stockActual -= 1;
+          saveState();
+          renderInventoryTable(query);
+          if (state.config.sheetsApiUrl) {
+            syncWithSheets('update_stock', { productId: prod.id, newStock: prod.stockActual });
+          }
+        }
+      });
+    });
+
+    tbody.querySelectorAll('[data-action="edit-product"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const prod = state.products.find(p => p.id === btn.dataset.id);
+        if (prod) openProductModal(prod);
+      });
+    });
+
+    tbody.querySelectorAll('[data-action="delete-product"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const prod = state.products.find(p => p.id === btn.dataset.id);
+        if (prod && confirm(`¿Estás segura de eliminar permanentemente "${prod.nombre}" del catálogo?`)) {
+          state.products = state.products.filter(p => p.id !== btn.dataset.id);
+          saveState();
+          renderInventoryTable(query);
+          renderAdminDashboard();
+          showToast(`🗑️ Insumo "${prod.nombre}" eliminado del inventario`, "info");
+        }
+      });
+    });
+  }
+
+  // CLIENTES (CRM)
+  function renderClientsGrid(query = '') {
+    const container = document.getElementById('admin-clients-container');
+    if (!container) return;
+
+    // Cross-reference with orders to find active orders & historical counts
+    state.clients.forEach(c => {
+      const phoneClean = (c.telefono || '').replace(/\D/g, '');
+      const clientOrders = state.orders.filter(o => {
+        const oPhone = (o.clientPhone || '').replace(/\D/g, '');
+        return (phoneClean && oPhone && (phoneClean.includes(oPhone) || oPhone.includes(phoneClean))) ||
+               (o.cliente && o.cliente.toLowerCase() === (c.nombre || '').toLowerCase());
+      });
+      c._orders = clientOrders;
+      c._orderCount = clientOrders.length;
+      c._hasActiveOrder = clientOrders.some(o => ['Pendiente', 'Confirmado', 'En Preparación', 'En Delivery'].includes(o.estado));
+      c._isVip = (c.nivelFidelidad && c.nivelFidelidad.includes('VIP')) || c._orderCount >= 10;
+    });
+
+    // Update filter counts in DOM
+    const elAll = document.getElementById('crm-count-all');
+    if (elAll) elAll.textContent = state.clients.length;
+    const elActive = document.getElementById('crm-count-active');
+    if (elActive) elActive.textContent = state.clients.filter(c => c._hasActiveOrder).length;
+    const elVip = document.getElementById('crm-count-vip');
+    if (elVip) elVip.textContent = state.clients.filter(c => c._isVip).length;
+    const elHistory = document.getElementById('crm-count-history');
+    if (elHistory) elHistory.textContent = state.clients.filter(c => c._orderCount > 0).length;
+
+    let filtered = state.clients;
+
+    // Apply category filter
+    const activeFilter = state.activeCrmFilter || 'all';
+    if (activeFilter === 'active') {
+      filtered = filtered.filter(c => c._hasActiveOrder);
+    } else if (activeFilter === 'vip') {
+      filtered = filtered.filter(c => c._isVip);
+    } else if (activeFilter === 'history') {
+      filtered = filtered.filter(c => c._orderCount > 0);
+    }
+
+    // Apply text search
+    if (query.trim() !== '') {
+      const q = query.toLowerCase();
+      filtered = filtered.filter(c => 
+        (c.nombre && c.nombre.toLowerCase().includes(q)) ||
+        (c.salonNegocio && c.salonNegocio.toLowerCase().includes(q)) ||
+        (c.telefono && c.telefono.includes(q)) ||
+        (c.zonaMaracaibo && c.zonaMaracaibo.toLowerCase().includes(q))
+      );
+    }
+
+    if (filtered.length === 0) {
+      container.innerHTML = `<div style="grid-column: 1/-1; text-align:center; padding:30px; color:var(--text-muted);">No se encontraron clientas registradas bajo este filtro.</div>`;
+      return;
+    }
+
+    container.innerHTML = filtered.map(c => `
+      <div class="kpi-card" style="flex-direction:column; align-items:stretch; gap:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <h4 style="font-family:var(--font-serif); font-size:1.1rem; color:var(--ty-primary);">${c.nombre}</h4>
+          <span class="status-badge" style="background:#fdf2f6; color:#701a49; border:1px solid var(--border-rose);">${c.nivelFidelidad || 'Manicurista VIP'}</span>
+        </div>
+        <div style="font-size:0.84rem; color:var(--text-secondary);">
+          <div>📱 <strong>WhatsApp:</strong> ${c.telefono}</div>
+          ${c.instagram ? `<div>📸 <strong>Instagram:</strong> ${c.instagram}</div>` : ''}
+          ${c.salonNegocio ? `<div>🏪 <strong>Salón:</strong> ${c.salonNegocio}</div>` : ''}
+          <div>📍 <strong>Zona:</strong> ${c.zonaMaracaibo || 'Maracaibo'}</div>
+        </div>
+        <div style="background:var(--bg-subtle); padding:8px 12px; border-radius:var(--radius-sm); font-size:0.8rem; display:flex; justify-content:space-between; border:1px solid var(--border-light);">
+          <span>Pedidos: <strong>${c.totalPedidos || 1}</strong></span>
+          <span>Invertido: <strong>$${(c.totalCompradoUSD || 0).toFixed(2)}</strong></span>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn-primary" style="flex:1; justify-content:center; padding:9px 12px; font-size:0.84rem; font-weight:700; background:linear-gradient(135deg, #10b981, #059669); border:none; color:#fff;" data-action="chat-client" data-phone="${c.telefono}" data-name="${c.nombre || 'Manicurista'}">
+            📲 Coordinar Pedido / WhatsApp
+          </button>
+          <button class="btn-action-icon" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; border-radius:var(--radius-sm); padding:6px 12px; cursor:pointer;" data-action="delete-client" data-id="${c.id || c.telefono}" title="Eliminar clienta del CRM">
+            🗑️
+          </button>
+        </div>
+      </div>
+    `).join('');
+
+    container.querySelectorAll('[data-action="chat-client"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        let phone = btn.dataset.phone.replace(/\D/g, '');
+        if (!phone.startsWith('58')) phone = '58' + phone.replace(/^0+/, '');
+        const clientName = btn.dataset.name || 'Manicurista';
+        const msg = `✨ ¡Hola ${clientName}! Te saludamos cordialmente de Tiendas Yolo (Maracaibo). Nos comunicamos para coordinar los detalles de tus pedidos y despachos de insumos para uñas. ¿En qué podemos apoyarte hoy?`;
+        window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank');
+      });
+    });
+
+    container.querySelectorAll('[data-action="delete-client"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.dataset.id;
+        if (confirm('¿Deseas eliminar a esta clienta del CRM permanentemente?')) {
+          state.clients = state.clients.filter(c => (c.id || c.telefono) !== targetId);
+          saveData();
+          showToast('Clienta eliminada con éxito del CRM', 'info');
+          renderClientsGrid();
+        }
+      });
+    });
+  }
+
+  // COTIZACIÓN FORMAL / NOTA DE VENTA EN MODAL
+  function showQuoteModal(quoteData = null) {
+    const modal = document.getElementById('modal-quote-viewer');
+    if (!modal) return;
+
+    const isReceipt = !!(quoteData && quoteData.isSaleReceipt);
+    const titleEl = modal.querySelector('.modal-title');
+    if (titleEl) {
+      titleEl.textContent = isReceipt ? '🧾 Nota de Venta / Comprobante — Tiendas Yolo' : '📄 Cotización Formal — Tiendas Yolo';
+    }
+
+    const rate = Number(state.config.rateBCV || 887.30);
+    const quoteId = quoteData ? quoteData.id : "COT-" + new Date().getFullYear() + "-" + ("0000" + ((state.quotes ? state.quotes.length : 0) + 1)).slice(-4);
+    const dateStr = quoteData ? formatDateVE(quoteData.fecha) : new Date().toLocaleDateString('es-VE');
+    const clientName = quoteData ? quoteData.cliente : "Academia de Uñas";
+    const clientPhone = quoteData ? (quoteData.telefono || '-') : "0414-6553430";
+    const clientSalon = quoteData ? (quoteData.salonAcademia || quoteData.salon || "Cliente Tiendas Yolo") : "Salón VIP";
+    const subtotalUSD = quoteData ? Number(quoteData.totalUSD || quoteData.subtotalUSD || 0) : 0;
+    const items = quoteData ? quoteData.items : [];
+    const grandTotalBs = subtotalUSD * rate;
+
+    document.getElementById('print-quote-id').textContent = quoteId;
+    document.getElementById('print-quote-date').textContent = dateStr;
+    document.getElementById('print-quote-validity').textContent = isReceipt
+      ? `Pagado (${quoteData.metodoPago || 'Efectivo'}${quoteData.canalVenta ? ' · ' + quoteData.canalVenta : ''})`
+      : "7 días hábiles";
+    document.getElementById('print-quote-rate').textContent = `Bs. ${rate.toFixed(2)} / $`;
+    document.getElementById('print-client-name').textContent = clientName;
+    document.getElementById('print-client-phone').textContent = clientPhone;
+    document.getElementById('print-client-salon').textContent = clientSalon;
+    document.getElementById('print-client-address').textContent = (quoteData && quoteData.direccion) || "Maracaibo, Zulia";
+
+    const tbody = document.getElementById('print-quote-items-body');
+    tbody.innerHTML = (items || []).map(it => {
+      const qty = Number(it.qty || it.quantity || 1);
+      const unitPrice = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
+      const totalUSD = Number(it.total !== undefined ? it.total : (qty * unitPrice));
+      const totalBs = totalUSD * rate;
+      const itemLabel = it.tono ? `${it.nombre} (${it.tono})` : it.nombre;
+      return `
+        <tr>
+          <td>${qty}</td>
+          <td><strong>${escapeHtmlAdmin(itemLabel)}</strong></td>
+          <td>$${unitPrice.toFixed(2)}</td>
+          <td>$${totalUSD.toFixed(2)}</td>
+          <td>${formatBsVE(totalBs)}</td>
+        </tr>
+      `;
+    }).join('');
+
+    document.getElementById('print-quote-subtotal-usd').textContent = `$${subtotalUSD.toFixed(2)}`;
+    document.getElementById('print-quote-subtotal-bs').textContent = formatBsVE(grandTotalBs);
+    document.getElementById('print-quote-grand-usd').textContent = `$${subtotalUSD.toFixed(2)}`;
+    document.getElementById('print-quote-grand-bs').textContent = formatBsVE(grandTotalBs);
+
+    updateProductBcvLivePreview();
+    modal.style.display = 'flex';
+  }
+
+  // ============================================================================
+  // CIERRE DE CAJA DIARIO (REPORTE Z)
+  // ============================================================================
+  function generateDailyCashReport() {
+    const modal = document.getElementById('modal-daily-close-report');
+    if (!modal) return;
+
+    const rate = Number(state.config.rateBCV || 887.30);
+    const today = getLocalDateISO();
+    const nowTime = new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
+
+    // Filtrar movimientos de hoy en hora local Venezuela (o consolidado si hoy no hay)
+    let todaysMovements = (state.finances || []).filter(f => matchesDatePeriod(f.fecha, 'today'));
+    if (todaysMovements.length === 0) {
+      todaysMovements = state.finances || [];
+    }
+
+    let cashUSD = 0;
+    let pmUSD = 0;
+    let binanceUSD = 0;
+    let zelleUSD = 0;
+    let totalSales = 0;
+    let totalExpenses = 0;
+
+    todaysMovements.forEach(m => {
+      const amt = Number(m.montoUSD || 0);
+      const acc = normalizePaymentAccount(m.cuentaMetodo || m.cuenta);
+      if (m.tipo === 'Ingreso') {
+        totalSales += amt;
+        if (acc === 'Efectivo $') cashUSD += amt;
+        else if (acc === 'Pago Móvil') pmUSD += amt;
+        else if (acc === 'Binance') binanceUSD += amt;
+        else if (acc === 'Zelle') zelleUSD += amt;
+      } else if (m.tipo === 'Gasto' || m.tipo === 'Costo' || m.tipo === 'Fiscal' || m.tipo === 'Retiro') {
+        totalExpenses += amt;
+      }
+    });
+
+    const netBalanceUSD = totalSales - totalExpenses;
+    const netBalanceBs = netBalanceUSD * rate;
+    const pmBs = pmUSD * rate;
+
+    document.getElementById('rz-date').textContent = formatDateVE(today);
+    document.getElementById('rz-time').textContent = nowTime;
+    document.getElementById('rz-rate').textContent = `Bs. ${rate.toFixed(2)} / $`;
+    document.getElementById('rz-cash-usd').textContent = `$${cashUSD.toFixed(2)}`;
+    document.getElementById('rz-pm-bs').textContent = formatBsVE(pmBs);
+    document.getElementById('rz-pm-usd').textContent = `$${pmUSD.toFixed(2)}`;
+    const rzBinanceEl = document.getElementById('rz-binance-usd');
+    if (rzBinanceEl) rzBinanceEl.textContent = `$${binanceUSD.toFixed(2)}`;
+    const rzZelleEl = document.getElementById('rz-zelle-usd');
+    if (rzZelleEl) rzZelleEl.textContent = `$${zelleUSD.toFixed(2)}`;
+    document.getElementById('rz-total-sales').textContent = `$${totalSales.toFixed(2)}`;
+    document.getElementById('rz-total-expenses').textContent = `$${totalExpenses.toFixed(2)}`;
+    document.getElementById('rz-net-balance').textContent = `$${netBalanceUSD.toFixed(2)}`;
+    document.getElementById('rz-net-bs').textContent = formatBsVE(netBalanceBs);
+
+    updateProductBcvLivePreview();
+    modal.style.display = 'flex';
+  }
+
+  // ============================================================================
+  // MÓDULO REGISTRO DE VENTAS EFECTIVAS (CUADERNO DIGITAL + STOCK + CAJA)
+  // ============================================================================
+  let currentSaleItems = [];
+
+  function getChannelBadgeHTML(sale) {
+    if (isSaleVoided(sale)) {
+      return `<span class="sales-channel-badge ch-void">❌ Anulada</span>`;
+    }
+    const ch = String(sale.canalVenta || (sale.origen === 'directa' ? 'WhatsApp' : 'Tienda Web'));
+    const lower = ch.toLowerCase();
+    if (lower.includes('whatsapp')) return `<span class="sales-channel-badge ch-wa">📱 WhatsApp</span>`;
+    if (lower.includes('tel')) return `<span class="sales-channel-badge ch-phone">📞 Teléfono</span>`;
+    if (lower.includes('insta')) return `<span class="sales-channel-badge ch-ig">📸 Instagram</span>`;
+    if (lower.includes('presencial') || lower.includes('mostrador')) return `<span class="sales-channel-badge ch-store">🏪 Presencial</span>`;
+    if (sale.origen !== 'directa') return `<span class="sales-channel-badge ch-web">🌐 Tienda Web</span>`;
+    return `<span class="sales-channel-badge ch-store">🛍️ ${escapeHtmlAdmin(ch)}</span>`;
+  }
+
+  function getPaymentIcon(method) {
+    const acc = normalizePaymentAccount(method);
+    if (acc === 'Pago Móvil') return '📲 Pago Móvil';
+    if (acc === 'Efectivo $') return '💵 Efectivo $';
+    if (acc === 'Binance') return '🟡 Binance';
+    if (acc === 'Zelle') return '🏦 Zelle';
+    return `💳 ${acc}`;
+  }
+
+  function getPeriodLabel(period, from, to) {
+    if (period === 'today') return 'Hoy (Diario)';
+    if (period === 'week') return 'Esta Semana';
+    if (period === 'month') return 'Este Mes';
+    if (period === 'all') return 'Todo el Historial';
+    if (period === 'custom' && from && to) return `${formatDateVE(from)} al ${formatDateVE(to)}`;
+    return 'Período';
+  }
+
+  function getFilteredSalesList() {
+    const period = state.salesPeriod || 'today';
+    const channel = state.salesChannel || 'all';
+    const showVoided = !!state.salesShowVoided;
+    const query = (state.salesSearch || '').trim().toLowerCase();
+
+    // Base: ventas efectivas (y opcionalmente anuladas) dentro del período
+    const inPeriod = (state.orders || []).filter(o => {
+      if (!o) return false;
+      const isVoid = isSaleVoided(o);
+      if (isVoid && !showVoided) return false;
+      if (!isVoid && !isSaleEffective(o)) return false;
+      return matchesDatePeriod(o.fecha, period, state.salesCustomFrom, state.salesCustomTo);
+    });
+
+    const effectiveInPeriod = inPeriod.filter(o => !isSaleVoided(o));
+    const counts = {
+      all: effectiveInPeriod.length,
+      directa: effectiveInPeriod.filter(o => o.origen === 'directa').length,
+      web: effectiveInPeriod.filter(o => o.origen !== 'directa').length
+    };
+
+    let filtered = inPeriod;
+    if (channel === 'directa') {
+      filtered = filtered.filter(o => o.origen === 'directa');
+    } else if (channel === 'web') {
+      filtered = filtered.filter(o => o.origen !== 'directa');
+    }
+
+    if (query) {
+      filtered = filtered.filter(o => {
+        const itemsTxt = (o.items || []).map(i => `${i.nombre || ''} ${i.tono || ''}`).join(' ').toLowerCase();
+        return (
+          String(o.id || '').toLowerCase().includes(query) ||
+          String(o.cliente || '').toLowerCase().includes(query) ||
+          String(o.telefono || '').toLowerCase().includes(query) ||
+          String(o.canalVenta || '').toLowerCase().includes(query) ||
+          String(o.metodoPago || '').toLowerCase().includes(query) ||
+          String(o.referenciaPago || '').toLowerCase().includes(query) ||
+          itemsTxt.includes(query)
+        );
+      });
+    }
+
+    return { filtered, effectiveInPeriod, counts };
+  }
+
+  function renderSalesModule() {
+    const rate = Number(state.config.rateBCV || 887.30);
+
+    // Badge en pestaña: ventas efectivas de HOY
+    const todayCount = (state.orders || []).filter(o => isSaleEffective(o) && matchesDatePeriod(o.fecha, 'today')).length;
+    const tabBadge = document.getElementById('admin-sales-today-count');
+    if (tabBadge) tabBadge.textContent = todayCount;
+
+    const { filtered, counts } = getFilteredSalesList();
+
+    const cAll = document.getElementById('sales-count-all');
+    if (cAll) cAll.textContent = counts.all;
+    const cDir = document.getElementById('sales-count-direct');
+    if (cDir) cDir.textContent = counts.directa;
+    const cWeb = document.getElementById('sales-count-web');
+    if (cWeb) cWeb.textContent = counts.web;
+
+    const periodBadge = document.getElementById('sales-period-badge');
+    if (periodBadge) {
+      periodBadge.textContent = getPeriodLabel(state.salesPeriod, state.salesCustomFrom, state.salesCustomTo);
+    }
+
+    // KPIs solo sobre ventas efectivas (nunca sumar anuladas en totales)
+    const activeFiltered = filtered.filter(o => !isSaleVoided(o));
+    const totalUSD = activeFiltered.reduce((s, o) => s + Number(o.totalUSD || 0), 0);
+    const totalBs = totalUSD * rate;
+    const totalUnits = activeFiltered.reduce((s, o) => {
+      const units = (o.items || []).reduce((u, it) => u + Number(it.qty || it.quantity || 1), 0);
+      return s + (units || 1);
+    }, 0);
+    const totalCostUSD = activeFiltered.reduce((s, o) => s + computeSaleCostUSD(o), 0);
+    const totalProfitUSD = computeRealProfitFromBcvTotal(totalUSD, totalCostUSD);
+    const marginPct = totalUSD > 0 ? ((totalProfitUSD / (totalProfitUSD + totalCostUSD || totalUSD)) * 100).toFixed(1) : '0';
+    const avgTicket = activeFiltered.length > 0 ? (totalUSD / activeFiltered.length) : 0;
+
+    const elTotalUsd = document.getElementById('sales-kpi-total-usd');
+    if (elTotalUsd) elTotalUsd.textContent = `$${totalUSD.toFixed(2)}`;
+    const elTotalBs = document.getElementById('sales-kpi-total-bs');
+    if (elTotalBs) elTotalBs.textContent = `${formatBsVE(totalBs)} · ${activeFiltered.length} ${activeFiltered.length === 1 ? 'venta' : 'ventas'}`;
+
+    const elUnits = document.getElementById('sales-kpi-units');
+    if (elUnits) elUnits.textContent = totalUnits;
+    const elAvg = document.getElementById('sales-kpi-avg-ticket');
+    if (elAvg) elAvg.textContent = `Ticket prom: $${avgTicket.toFixed(2)}`;
+
+    const elProfit = document.getElementById('sales-kpi-profit-usd');
+    if (elProfit) elProfit.textContent = `$${totalProfitUSD.toFixed(2)}`;
+    const elMargin = document.getElementById('sales-kpi-margin');
+    if (elMargin) elMargin.textContent = `Margen: ${marginPct}%`;
+
+    // Desglose por método de pago
+    const methodsBox = document.getElementById('sales-kpi-methods');
+    if (methodsBox) {
+      const byAcc = { 'Pago Móvil': 0, 'Efectivo $': 0, 'Binance': 0, 'Zelle': 0 };
+      activeFiltered.forEach(o => {
+        const acc = normalizePaymentAccount(o.metodoPago);
+        byAcc[acc] = (byAcc[acc] || 0) + Number(o.totalUSD || 0);
+      });
+      const nonZero = Object.entries(byAcc).filter(([, val]) => val > 0);
+      if (nonZero.length === 0) {
+        methodsBox.innerHTML = `<span style="color:var(--text-muted); font-weight:500;">Sin cobros en este período</span>`;
+      } else {
+        methodsBox.innerHTML = nonZero.map(([k, val]) =>
+          `<div>${getPaymentIcon(k)}: <strong style="color:var(--text-main);">$${val.toFixed(2)}</strong></div>`
+        ).join('');
+      }
+    }
+
+    const tbody = document.getElementById('sales-table-body');
+    const mobileBox = document.getElementById('sales-mobile-cards');
+    if (!tbody || !mobileBox) return;
+
+    if (filtered.length === 0) {
+      const emptyMsg = `
+        <div style="text-align:center; padding:32px 16px; color:var(--text-muted);">
+          <div style="font-size:2.2rem; margin-bottom:8px;">🧾</div>
+          <p style="font-weight:700; color:var(--text-main); margin-bottom:4px;">No hay ventas registradas en este período</p>
+          <p style="font-size:0.84rem; margin-bottom:14px;">Registra tus ventas por WhatsApp, teléfono o en persona con el botón <strong>➕ Registrar Venta Directa</strong>.</p>
+          <button type="button" class="btn-primary" data-action="empty-open-sale" style="padding:8px 18px; font-size:0.84rem;">➕ Registrar primera venta</button>
+        </div>
+      `;
+      tbody.innerHTML = `<tr><td colspan="8">${emptyMsg}</td></tr>`;
+      mobileBox.innerHTML = emptyMsg;
+      const emptyBtn1 = tbody.querySelector('[data-action="empty-open-sale"]');
+      if (emptyBtn1) emptyBtn1.addEventListener('click', openDirectSaleModal);
+      const emptyBtn2 = mobileBox.querySelector('[data-action="empty-open-sale"]');
+      if (emptyBtn2) emptyBtn2.addEventListener('click', openDirectSaleModal);
+      return;
+    }
+
+    // Tabla para PC
+    tbody.innerHTML = filtered.map(sale => {
+      const voided = isSaleVoided(sale);
+      const saleUsd = Number(sale.totalUSD || 0);
+      const saleBs = saleUsd * rate;
+      const saleCost = computeSaleCostUSD(sale);
+      const saleProfit = computeRealProfitFromBcvTotal(saleUsd, saleCost);
+      const itemsHtml = (sale.items || []).map(it => {
+        const q = Number(it.qty || it.quantity || 1);
+        const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
+        const tono = it.tono ? ` <em>(${escapeHtmlAdmin(it.tono)})</em>` : '';
+        return `<div><strong>${q}x</strong> ${escapeHtmlAdmin(it.nombre)}${tono} <span style="color:var(--text-muted);">($${p.toFixed(2)})</span></div>`;
+      }).join('') || '<span style="color:var(--text-muted);">Venta general</span>';
+
+      return `
+        <tr class="${voided ? 'sales-row-voided' : ''}">
+          <td style="white-space:nowrap;">
+            <strong>${formatDateVE(sale.fecha)}</strong>
+            ${sale.hora ? `<div style="font-size:0.72rem; color:var(--text-muted);">${escapeHtmlAdmin(sale.hora)}</div>` : ''}
+          </td>
+          <td>
+            <div class="order-id-badge" style="font-size:0.74rem; margin-bottom:4px; display:inline-block;">${escapeHtmlAdmin(sale.id)}</div>
+            <div>${getChannelBadgeHTML(sale)}</div>
+          </td>
+          <td>
+            <strong>${escapeHtmlAdmin(sale.cliente || 'Clienta')}</strong>
+            ${sale.telefono ? `<div style="font-size:0.74rem; color:var(--text-secondary);">📱 ${escapeHtmlAdmin(sale.telefono)}</div>` : ''}
+            ${sale.salon ? `<div style="font-size:0.72rem; color:var(--text-muted);">${escapeHtmlAdmin(sale.salon)}</div>` : ''}
+          </td>
+          <td style="font-size:0.82rem; max-width:260px;">${itemsHtml}</td>
+          <td>
+            <span class="sales-pay-pill">${getPaymentIcon(sale.metodoPago)}</span>
+            ${sale.referenciaPago ? `<div style="font-size:0.72rem; color:var(--text-muted); margin-top:3px;">Ref: ${escapeHtmlAdmin(sale.referenciaPago)}</div>` : ''}
+          </td>
+          <td style="white-space:nowrap;">
+            <strong style="color:var(--ty-primary); font-size:0.95rem;">$${saleUsd.toFixed(2)} BCV</strong>
+            <div style="font-size:0.74rem; color:var(--text-secondary);">${formatBsVE(saleBs)}</div>
+          </td>
+          <td style="white-space:nowrap;">
+            <strong style="color:${voided ? 'var(--text-muted)' : '#10b981'};">${voided ? '$0.00' : `+$${saleProfit.toFixed(2)}`}</strong>
+          </td>
+          <td style="white-space:nowrap;">
+            <div style="display:flex; gap:5px; flex-wrap:nowrap;">
+              <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.74rem;" data-sale-action="receipt" data-sale-id="${sale.id}" title="Ver / Imprimir Nota de Venta">📄</button>
+              <button type="button" class="btn-whatsapp-outline" style="padding:4px 8px; font-size:0.74rem;" data-sale-action="wa" data-sale-id="${sale.id}" title="Enviar comprobante por WhatsApp">📲</button>
+              ${(!voided && sale.origen === 'directa') ? `<button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.74rem; color:#ef4444; border-color:rgba(239,68,68,0.35);" data-sale-action="void" data-sale-id="${sale.id}" title="Anular venta y devolver stock">↩️</button>` : ''}
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    // Tarjetas para Celular (cero scroll horizontal incómodo!)
+    mobileBox.innerHTML = filtered.map(sale => {
+      const voided = isSaleVoided(sale);
+      const saleUsd = Number(sale.totalUSD || 0);
+      const saleBs = saleUsd * rate;
+      const saleProfit = computeRealProfitFromBcvTotal(saleUsd, computeSaleCostUSD(sale));
+      const itemsHtml = (sale.items || []).map(it => {
+        const q = Number(it.qty || it.quantity || 1);
+        const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
+        const tono = it.tono ? ` (${escapeHtmlAdmin(it.tono)})` : '';
+        return `<div>• <strong>${q}x</strong> ${escapeHtmlAdmin(it.nombre)}${tono} — $${(q * p).toFixed(2)}</div>`;
+      }).join('') || '<div>• Venta general</div>';
+
+      return `
+        <div class="sales-mobile-card ${voided ? 'sales-row-voided' : ''}">
+          <div class="sales-mobile-card-top">
+            <div>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
+                <span class="order-id-badge" style="font-size:0.72rem;">${escapeHtmlAdmin(sale.id)}</span>
+                ${getChannelBadgeHTML(sale)}
+              </div>
+              <strong style="font-size:0.96rem; color:var(--text-main);">${escapeHtmlAdmin(sale.cliente || 'Clienta')}</strong>
+              <div style="font-size:0.75rem; color:var(--text-muted);">
+                📅 ${formatDateVE(sale.fecha)}${sale.hora ? ' · ' + escapeHtmlAdmin(sale.hora) : ''}${sale.telefono ? ' · 📱 ' + escapeHtmlAdmin(sale.telefono) : ''}
+              </div>
+            </div>
+            <div style="text-align:right; flex-shrink:0;">
+              <div style="font-size:1.05rem; font-weight:800; color:var(--ty-primary);">$${saleUsd.toFixed(2)} <span style="font-size:0.68rem;">BCV</span></div>
+              <div style="font-size:0.74rem; color:var(--text-secondary);">${formatBsVE(saleBs)}</div>
+            </div>
+          </div>
+
+          <div class="sales-mobile-card-items">${itemsHtml}</div>
+
+          <div class="sales-mobile-card-meta">
+            <span class="sales-pay-pill">${getPaymentIcon(sale.metodoPago)}${sale.referenciaPago ? ` · #${escapeHtmlAdmin(sale.referenciaPago)}` : ''}</span>
+            <span style="color:${voided ? 'var(--text-muted)' : '#10b981'}; font-weight:700;">
+              ${voided ? 'Anulada' : `Ganancia est: +$${saleProfit.toFixed(2)}`}
+            </span>
+          </div>
+
+          <div class="sales-mobile-card-actions">
+            <button type="button" class="btn-secondary" style="flex:1; justify-content:center; padding:6px 10px; font-size:0.78rem;" data-sale-action="receipt" data-sale-id="${sale.id}">📄 Nota</button>
+            <button type="button" class="btn-whatsapp-outline" style="flex:1; justify-content:center; padding:6px 10px; font-size:0.78rem;" data-sale-action="wa" data-sale-id="${sale.id}">📲 WhatsApp</button>
+            ${(!voided && sale.origen === 'directa') ? `<button type="button" class="btn-secondary" style="padding:6px 10px; font-size:0.78rem; color:#ef4444; border-color:rgba(239,68,68,0.35);" data-sale-action="void" data-sale-id="${sale.id}">↩️ Anular</button>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    // Wire actions for both desktop & mobile containers
+    [tbody, mobileBox].forEach(root => {
+      root.querySelectorAll('[data-sale-action]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const action = btn.dataset.saleAction;
+          const saleId = btn.dataset.saleId;
+          const sale = (state.orders || []).find(o => o.id === saleId);
+          if (!sale) return;
+          if (action === 'receipt') {
+            showQuoteModal(Object.assign({}, sale, { isSaleReceipt: true }));
+          } else if (action === 'wa') {
+            sendSaleWhatsAppReceipt(sale);
+          } else if (action === 'void') {
+            voidDirectSale(sale.id);
+          }
+        });
+      });
+    });
+  }
+
+  function sendSaleWhatsAppReceipt(sale) {
+    const rate = Number(state.config.rateBCV || 887.30);
+    const totalUsd = Number(sale.totalUSD || 0);
+    const totalBs = totalUsd * rate;
+    const lines = (sale.items || []).map(it => {
+      const q = Number(it.qty || it.quantity || 1);
+      const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
+      const tono = it.tono ? ` (${it.tono})` : '';
+      return `• ${q}x ${it.nombre}${tono} — $${(q * p).toFixed(2)}`;
+    }).join('\n');
+
+    const msg =
+      `✨ *TIENDAS YOLO® — COMPROBANTE DE COMPRA*\n` +
+      `🧾 *Folio:* ${sale.id}\n` +
+      `📅 *Fecha:* ${formatDateVE(sale.fecha)}\n` +
+      `👤 *Clienta:* ${sale.cliente || 'Clienta'}\n\n` +
+      `🛍️ *Detalle:*\n${lines}\n\n` +
+      `💵 *Total:* $${totalUsd.toFixed(2)} BCV (${formatBsVE(totalBs)})\n` +
+      `💳 *Método de pago:* ${normalizePaymentAccount(sale.metodoPago)}${sale.referenciaPago ? ` (Ref: ${sale.referenciaPago})` : ''}\n\n` +
+      `_¡Gracias por tu compra en Tiendas Yolo® Maracaibo!_ 🌸`;
+
+    let phone = String(sale.telefono || '').replace(/\D/g, '');
+    if (phone) {
+      if (!phone.startsWith('58')) phone = '58' + phone.replace(/^0+/, '');
+      window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank');
+    } else {
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+    }
+  }
+
+  function voidDirectSale(saleId) {
+    const sale = (state.orders || []).find(o => o.id === saleId);
+    if (!sale || isSaleVoided(sale)) return;
+    const msg = `¿Anular la venta #${sale.id} de ${sale.cliente} ($${Number(sale.totalUSD || 0).toFixed(2)})?\n\n` +
+      `• Se devolverá el stock al inventario automáticamente.\n` +
+      `• Se revertirá el ingreso en tu Caja y Libro Diario.`;
+    if (!confirm(msg)) return;
+
+    sale.estado = 'Cancelado';
+    sale.anulada = true;
+    sale.fechaAnulacion = getLocalDateISO();
+
+    // Devolver stock al inventario
+    const stockUpdates = [];
+    (sale.items || []).forEach(it => {
+      if (it.id) {
+        const prod = (state.products || []).find(p => p.id === it.id);
+        if (prod) {
+          prod.stockActual = Number(prod.stockActual || 0) + Number(it.qty || it.quantity || 1);
+          stockUpdates.push({ productId: prod.id, newStock: prod.stockActual });
+        }
+      }
+    });
+
+    // Eliminar ingreso vinculado de Caja / Libro Diario local
+    state.finances = (state.finances || []).filter(f => f.saleId !== sale.id && f.idReferencia !== sale.id);
+
+    // Ajustar historial de clienta si existía
+    if (sale.cliente) {
+      const cleanPhone = String(sale.telefono || '').replace(/\D/g, '');
+      const client = (state.clients || []).find(c =>
+        (cleanPhone && String(c.telefono || '').replace(/\D/g, '') === cleanPhone) ||
+        (c.nombre && c.nombre.toLowerCase() === sale.cliente.toLowerCase())
+      );
+      if (client) {
+        client.totalPedidos = Math.max(0, Number(client.totalPedidos || 1) - 1);
+        client.totalCompradoUSD = Math.max(0, Number(client.totalCompradoUSD || 0) - Number(sale.totalUSD || 0));
+      }
+    }
+
+    saveState();
+    renderAllAdminModules();
+    showToast(`↩️ Venta #${sale.id} anulada · Stock devuelto al inventario y Caja actualizada.`, 'info');
+
+    if (state.config.sheetsApiUrl) {
+      Promise.all([
+        syncWithSheets('update_order_status', { orderId: sale.id, newStatus: 'Cancelado' }, true),
+        ...stockUpdates.map(u => syncWithSheets('update_stock', u, true))
+      ]).catch(() => {});
+    }
+  }
+
+  function exportFilteredSalesCSV() {
+    const rate = Number(state.config.rateBCV || 887.30);
+    const { filtered } = getFilteredSalesList();
+    const activeOnly = filtered.filter(o => !isSaleVoided(o));
+    if (activeOnly.length === 0) {
+      showToast('No hay ventas efectivas en este período para exportar.', 'info');
+      return;
+    }
+    const rows = [
+      ['Folio', 'Fecha', 'Canal', 'Clienta', 'Telefono', 'Productos', 'Unidades', 'Metodo_Pago', 'Referencia', 'Total_USD_BCV', 'Total_Bs', 'Costo_Est_USD', 'Ganancia_Est_USD', 'Estado']
+    ].concat(activeOnly.map(o => {
+      const units = (o.items || []).reduce((u, it) => u + Number(it.qty || it.quantity || 1), 0) || 1;
+      const itemsStr = (o.items || []).map(it => `${it.qty || it.quantity || 1}x ${it.nombre}${it.tono ? ' (' + it.tono + ')' : ''}`).join('; ');
+      const cost = computeSaleCostUSD(o);
+      const total = Number(o.totalUSD || 0);
+      return [
+        o.id,
+        formatDateVE(o.fecha),
+        o.canalVenta || (o.origen === 'directa' ? 'Directa' : 'Tienda Web'),
+        o.cliente || '',
+        o.telefono || '',
+        itemsStr,
+        units,
+        normalizePaymentAccount(o.metodoPago),
+        o.referenciaPago || '',
+        total.toFixed(2),
+        (total * rate).toFixed(2),
+        cost.toFixed(2),
+        (total - cost).toFixed(2),
+        o.estado || 'Entregado'
+      ];
+    }));
+    const periodSlug = state.salesPeriod || 'ventas';
+    exportToCSV(`Tiendas_Yolo_Ventas_${periodSlug}_${getLocalDateISO()}.csv`, rows);
+    showToast(`📥 Exportadas ${activeOnly.length} ventas efectivas a CSV.`, 'success');
+  }
+
+  // ---- MODAL: REGISTRAR VENTA DIRECTA ----
+  function populateDirectSaleClients() {
+    const sel = document.getElementById('ds-client-select');
+    if (!sel) return;
+    sel.innerHTML = '<option value="">-- Nueva clienta / Escribir abajo --</option>';
+    (state.clients || []).forEach(c => {
+      const opt = document.createElement('option');
+      opt.value = c.id || c.telefono || c.nombre;
+      const salon = c.salonNegocio ? ` · ${c.salonNegocio}` : '';
+      opt.textContent = `${c.nombre || 'Clienta'}${c.telefono ? ` (${c.telefono})` : ''}${salon}`;
+      sel.appendChild(opt);
+    });
+  }
+
+  function populateDirectSaleProducts(filterQuery = '') {
+    const sel = document.getElementById('ds-prod-select');
+    if (!sel) return;
+    const q = filterQuery.trim().toLowerCase();
+    const list = (state.products || []).filter(p => {
+      if (!p || !p.nombre) return false;
+      if (!q) return true;
+      return (
+        p.nombre.toLowerCase().includes(q) ||
+        String(p.sku || '').toLowerCase().includes(q) ||
+        String(p.categoria || '').toLowerCase().includes(q)
+      );
+    });
+
+    if (list.length === 0) {
+      sel.innerHTML = '<option value="">No se encontraron productos con ese filtro</option>';
+      handleDirectSaleProductChange();
+      return;
+    }
+
+    sel.innerHTML = list.map(p => {
+      const stockNum = Number(p.stockActual || 0);
+      const stockLabel = stockNum <= 0 ? 'AGOTADO' : `Stock: ${stockNum}`;
+      const pr = computePublicBcvPrice(p.precioUSD);
+      const baseHint = pr.ctx.ratio > 1.0001 ? ` · Base $${pr.baseUsd.toFixed(2)}` : '';
+      return `<option value="${escapeHtmlAdmin(p.id)}" data-price="${pr.publishedBcv}" data-base="${pr.baseUsd}" data-cost="${Number(p.costoUSD || 0)}" data-stock="${stockNum}">
+        ${escapeHtmlAdmin(p.nombre)} — $${pr.publishedBcv.toFixed(2)} BCV (${stockLabel}${baseHint})
+      </option>`;
+    }).join('');
+
+    handleDirectSaleProductChange();
+  }
+
+  function handleDirectSaleProductChange() {
+    const sel = document.getElementById('ds-prod-select');
+    const priceInput = document.getElementById('ds-prod-price');
+    const toneWrap = document.getElementById('ds-tone-wrap');
+    const toneSel = document.getElementById('ds-tone-select');
+    if (!sel) return;
+
+    const prod = (state.products || []).find(p => p.id === sel.value);
+    if (prod) {
+      const pr = computePublicBcvPrice(prod.precioUSD);
+      if (priceInput) priceInput.value = pr.publishedBcv.toFixed(2);
+      if (toneWrap && toneSel) {
+        if (Array.isArray(prod.colores) && prod.colores.length > 0) {
+          toneSel.innerHTML = prod.colores.map(c => `<option value="${escapeHtmlAdmin(c.nombre)}">${escapeHtmlAdmin(c.nombre)}</option>`).join('');
+          toneWrap.style.display = 'block';
+        } else {
+          toneSel.innerHTML = '';
+          toneWrap.style.display = 'none';
+        }
+      }
+    } else {
+      if (priceInput) priceInput.value = '';
+      if (toneWrap) toneWrap.style.display = 'none';
+    }
+  }
+
+  function updateDirectSaleSummary() {
+    const rate = Number(state.config.rateBCV || 939.56);
+    const totalUSD = currentSaleItems.reduce((s, it) => s + (it.precio * it.qty), 0);
+    const totalBs = totalUSD * rate;
+    const totalUnits = currentSaleItems.reduce((s, it) => s + it.qty, 0);
+    const totalCost = currentSaleItems.reduce((s, it) => s + ((it.costo || 0) * it.qty), 0);
+    const profit = computeRealProfitFromBcvTotal(totalUSD, totalCost);
+
+    const elUsd = document.getElementById('ds-summary-usd');
+    if (elUsd) elUsd.textContent = `$${totalUSD.toFixed(2)}`;
+    const elBs = document.getElementById('ds-summary-bs');
+    if (elBs) elBs.textContent = formatBsVE(totalBs);
+    const elUnits = document.getElementById('ds-summary-units');
+    if (elUnits) elUnits.textContent = totalUnits;
+    const elCost = document.getElementById('ds-summary-cost');
+    if (elCost) elCost.textContent = `$${totalCost.toFixed(2)}`;
+    const elProf = document.getElementById('ds-summary-profit');
+    if (elProf) elProf.textContent = `${profit >= 0 ? '+' : ''}$${profit.toFixed(2)}`;
+  }
+
+  function renderDirectSaleItems() {
+    const box = document.getElementById('ds-items-list');
+    if (!box) return;
+
+    if (currentSaleItems.length === 0) {
+      box.innerHTML = `<div class="ds-empty-items">Aún no has añadido productos a esta venta. Selecciona uno arriba y pulsa <strong>➕ Añadir</strong>.</div>`;
+      updateDirectSaleSummary();
+      return;
+    }
+
+    box.innerHTML = currentSaleItems.map((it, idx) => {
+      const sub = it.precio * it.qty;
+      const tonoTxt = it.tono ? ` · Tono: ${escapeHtmlAdmin(it.tono)}` : '';
+      const stockTag = it.id ? 'Descuenta inventario' : 'Artículo manual';
+      return `
+        <div class="ds-item-row">
+          <div class="ds-item-info">
+            <div class="ds-item-title">${it.qty}x ${escapeHtmlAdmin(it.nombre)}${tonoTxt}</div>
+            <div class="ds-item-sub">$${it.precio.toFixed(2)} BCV c/u · ${stockTag}</div>
+          </div>
+          <div class="ds-item-right">
+            <div class="ds-item-total">$${sub.toFixed(2)}</div>
+            <button type="button" class="btn-micro" data-ds-remove="${idx}" style="color:#ef4444; background:rgba(239,68,68,0.1);" title="Quitar">✕</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    box.querySelectorAll('[data-ds-remove]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        currentSaleItems.splice(Number(btn.dataset.dsRemove), 1);
+        renderDirectSaleItems();
+      });
+    });
+
+    updateDirectSaleSummary();
+  }
+
+  function openDirectSaleModal() {
+    const modal = document.getElementById('modal-direct-sale');
+    const form = document.getElementById('form-direct-sale');
+    if (!modal || !form) return;
+
+    currentSaleItems = [];
+    form.reset();
+
+    const dateInput = document.getElementById('ds-date');
+    if (dateInput) dateInput.value = getLocalDateISO();
+    const filterInput = document.getElementById('ds-prod-filter');
+    if (filterInput) filterInput.value = '';
+    const customBox = document.getElementById('ds-custom-item-box');
+    if (customBox) customBox.style.display = 'none';
+
+    populateDirectSaleClients();
+    populateDirectSaleProducts('');
+    renderDirectSaleItems();
+
+    updateProductBcvLivePreview();
+    modal.style.display = 'flex';
+  }
+
+  function handleAddDirectSaleCatalogItem() {
+    const sel = document.getElementById('ds-prod-select');
+    const qtyEl = document.getElementById('ds-prod-qty');
+    const priceEl = document.getElementById('ds-prod-price');
+    const toneWrap = document.getElementById('ds-tone-wrap');
+    const toneSel = document.getElementById('ds-tone-select');
+    if (!sel || !sel.value) {
+      showToast('Selecciona un producto válido del inventario.', 'error');
+      return;
+    }
+
+    const prod = (state.products || []).find(p => p.id === sel.value);
+    if (!prod) return;
+
+    const qty = Math.max(1, parseInt(qtyEl ? qtyEl.value : '1', 10) || 1);
+    const customPrice = parseFloat(String(priceEl ? priceEl.value : '').replace(',', '.'));
+    const unitPrice = !isNaN(customPrice) && customPrice >= 0 ? customPrice : Number(prod.precioUSD || 0);
+    const tono = (toneWrap && toneWrap.style.display !== 'none' && toneSel && toneSel.value) ? toneSel.value : '';
+
+    // Validar stock disponible considerando lo ya agregado al carrito de esta venta
+    const alreadyInCart = currentSaleItems
+      .filter(i => i.id === prod.id)
+      .reduce((s, i) => s + i.qty, 0);
+    const available = Number(prod.stockActual || 0);
+
+    if (available < alreadyInCart + qty) {
+      showToast(`Stock insuficiente para "${prod.nombre}". Disponible: ${available} (en esta venta ya tienes ${alreadyInCart}).`, 'error');
+      return;
+    }
+
+    const existing = currentSaleItems.find(i => i.id === prod.id && (i.tono || '') === tono && i.precio === unitPrice);
+    if (existing) {
+      existing.qty += qty;
+    } else {
+      currentSaleItems.push({
+        id: prod.id,
+        sku: prod.sku || '',
+        nombre: prod.nombre,
+        tono,
+        precio: unitPrice,
+        precioUSD: unitPrice,
+        costo: Number(prod.costoUSD || 0),
+        qty,
+        quantity: qty
+      });
+    }
+
+    if (qtyEl) qtyEl.value = 1;
+    renderDirectSaleItems();
+  }
+
+  function handleAddDirectSaleCustomItem() {
+    const nameEl = document.getElementById('ds-custom-name');
+    const qtyEl = document.getElementById('ds-custom-qty');
+    const priceEl = document.getElementById('ds-custom-price');
+    const name = nameEl ? nameEl.value.trim() : '';
+    const qty = Math.max(1, parseInt(qtyEl ? qtyEl.value : '1', 10) || 1);
+    const price = parseFloat(String(priceEl ? priceEl.value : '').replace(',', '.'));
+
+    if (!name || isNaN(price) || price <= 0) {
+      showToast('Escribe el nombre y el precio en USD del artículo manual.', 'error');
+      return;
+    }
+
+    currentSaleItems.push({
+      id: null,
+      sku: 'MANUAL',
+      nombre: name,
+      tono: '',
+      precio: price,
+      precioUSD: price,
+      costo: 0,
+      qty,
+      quantity: qty
+    });
+
+    if (nameEl) nameEl.value = '';
+    if (qtyEl) qtyEl.value = 1;
+    if (priceEl) priceEl.value = '';
+    renderDirectSaleItems();
+  }
+
+  function handleSaveDirectSale(e) {
+    e.preventDefault();
+    const clientName = (document.getElementById('ds-client-name')?.value || '').trim();
+    const clientPhone = (document.getElementById('ds-client-phone')?.value || '').trim();
+    const clientSalon = (document.getElementById('ds-client-salon')?.value || '').trim();
+    const clientSelectId = document.getElementById('ds-client-select')?.value || '';
+    const channel = document.getElementById('ds-channel')?.value || 'WhatsApp';
+    const saleDate = document.getElementById('ds-date')?.value || getLocalDateISO();
+    const payMethod = normalizePaymentAccount(document.getElementById('ds-payment-method')?.value || 'Pago Móvil');
+    const payRef = (document.getElementById('ds-payment-ref')?.value || '').trim();
+    const notes = (document.getElementById('ds-notes')?.value || '').trim();
+
+    if (!clientName) {
+      showToast('Escribe el nombre de la clienta.', 'error');
+      return;
+    }
+    if (currentSaleItems.length === 0) {
+      showToast('Agrega al menos un producto pulsando "➕ Añadir" antes de guardar.', 'error');
+      return;
+    }
+
+    // Revalidar stock justo antes de guardar
+    const qtyByProd = {};
+    for (const it of currentSaleItems) {
+      if (it.id) qtyByProd[it.id] = (qtyByProd[it.id] || 0) + it.qty;
+    }
+    for (const [pid, needQty] of Object.entries(qtyByProd)) {
+      const prod = (state.products || []).find(p => p.id === pid);
+      if (prod && Number(prod.stockActual || 0) < needQty) {
+        showToast(`Stock insuficiente para "${prod.nombre}". Disponible: ${prod.stockActual}`, 'error');
+        return;
+      }
+    }
+
+    const rate = Number(state.config.rateBCV || 887.30);
+    const totalUSD = currentSaleItems.reduce((s, it) => s + (it.precio * it.qty), 0);
+    const totalBs = totalUSD * rate;
+    const costoTotalUSD = currentSaleItems.reduce((s, it) => s + ((it.costo || 0) * it.qty), 0);
+    const gananciaEstUSD = totalUSD - costoTotalUSD;
+    const nowTime = new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
+    const dateDigits = saleDate.replace(/-/g, '');
+    const saleId = `VTA-${dateDigits}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const activeUserId = sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'iyasely';
+    const activeUserName = (ADMIN_USERS[activeUserId] && ADMIN_USERS[activeUserId].name) || 'Administración';
+
+    // 1. Descontar stock de inventario
+    const stockUpdates = [];
+    for (const [pid, qtySold] of Object.entries(qtyByProd)) {
+      const prod = (state.products || []).find(p => p.id === pid);
+      if (prod) {
+        prod.stockActual = Math.max(0, Number(prod.stockActual || 0) - qtySold);
+        stockUpdates.push({ productId: prod.id, newStock: prod.stockActual });
+      }
+    }
+
+    // 2. Guardar o actualizar clienta en CRM
+    let savedClientObj = null;
+    const cleanPhone = clientPhone.replace(/\D/g, '');
+    let existingClient = null;
+    if (clientSelectId) {
+      existingClient = (state.clients || []).find(c => (c.id || c.telefono || c.nombre) === clientSelectId);
+    }
+    if (!existingClient && cleanPhone) {
+      existingClient = (state.clients || []).find(c => String(c.telefono || '').replace(/\D/g, '') === cleanPhone);
+    }
+    if (!existingClient) {
+      existingClient = (state.clients || []).find(c => c.nombre && c.nombre.toLowerCase() === clientName.toLowerCase());
+    }
+
+    if (existingClient) {
+      existingClient.totalPedidos = Number(existingClient.totalPedidos || 0) + 1;
+      existingClient.totalCompradoUSD = Number(existingClient.totalCompradoUSD || 0) + totalUSD;
+      if (clientPhone && !existingClient.telefono) existingClient.telefono = clientPhone;
+      if (clientSalon && !existingClient.salonNegocio) existingClient.salonNegocio = clientSalon;
+      savedClientObj = existingClient;
+    } else if (clientPhone || clientSalon) {
+      savedClientObj = {
+        id: generateUniqueRecordId('CLI', state.clients, 3),
+        nombre: clientName,
+        telefono: clientPhone,
+        salonNegocio: clientSalon || 'Clienta Directa',
+        zonaMaracaibo: 'Maracaibo',
+        nivelFidelidad: 'Manicurista',
+        totalPedidos: 1,
+        totalCompradoUSD: totalUSD,
+        instagram: ''
+      };
+      state.clients.push(savedClientObj);
+    }
+
+    // 3. Registrar Venta Efectiva
+    const normalizedItems = currentSaleItems.map(it => ({
+      id: it.id,
+      sku: it.sku || '',
+      nombre: it.nombre,
+      tono: it.tono || '',
+      precio: it.precio,
+      precioUSD: it.precio,
+      costo: it.costo || 0,
+      qty: it.qty,
+      quantity: it.qty,
+      total: it.precio * it.qty
+    }));
+
+    const saleRecord = {
+      id: saleId,
+      fecha: saleDate,
+      hora: nowTime,
+      cliente: clientName,
+      telefono: clientPhone,
+      salon: clientSalon,
+      tipoEntrega: `Venta Directa (${channel})`,
+      modalidadEntrega: `Venta Directa | Canal: ${channel}`,
+      direccion: clientSalon || 'Venta Directa Tiendas Yolo',
+      metodoPago: payMethod,
+      referenciaPago: payRef,
+      referencia: payRef,
+      subtotalUSD: totalUSD,
+      descuentoUSD: 0,
+      costoDeliveryUSD: 0,
+      deliveryUSD: 0,
+      totalUSD,
+      totalBs,
+      costoTotalUSD,
+      gananciaEstUSD,
+      estado: 'Entregado',
+      origen: 'directa',
+      canalVenta: channel,
+      registradoPor: activeUserName,
+      notas: `[VENTA DIRECTA | Canal: ${channel}]${notes ? ' ' + notes : ''}`,
+      items: normalizedItems
+    };
+    state.orders.unshift(saleRecord);
+
+    // 4. Registrar Ingreso en Libro Diario / Caja (Finanzas)
+    const itemsShort = normalizedItems.map(i => `${i.qty}x ${i.nombre}${i.tono ? ' (' + i.tono + ')' : ''}`).join(', ');
+    const finId = generateUniqueRecordId('TY-FIN', state.finances, 4);
+    const finEntry = {
+      id: finId,
+      fecha: saleDate,
+      tipo: 'Ingreso',
+      categoria: 'Venta Insumos',
+      descripcion: `Venta Directa #${saleId} (${channel}): ${itemsShort}`,
+      cuentaMetodo: payMethod,
+      cuenta: payMethod,
+      montoUSD: totalUSD,
+      montoBs: totalBs,
+      tasaBCV: rate,
+      idReferencia: payRef || saleId,
+      referencia: payRef || saleId,
+      saleId: saleId,
+      clienteId: savedClientObj ? savedClientObj.id : null,
+      clienteNombre: clientName,
+      cliente: clientName,
+      clienteTelefono: clientPhone,
+      notas: notes || `Venta directa vía ${channel}`
+    };
+    state.finances.unshift(finEntry);
+
+    saveState();
+    renderAllAdminModules();
+
+    document.getElementById('modal-direct-sale').style.display = 'none';
+    showToast(`Venta #${saleId} guardada · Stock descontado e ingreso cargado en ${payMethod}.`, 'success');
+
+    // 5. Sincronizar todo con Google Sheets en la nube en silencio (sin saturar notificaciones)
+    if (state.config.sheetsApiUrl) {
+      const jobs = [
+        syncWithSheets('save_order', saleRecord, true),
+        syncWithSheets('save_finance_movement', finEntry, true),
+        ...stockUpdates.map(u => syncWithSheets('update_stock', u, true))
+      ];
+      if (savedClientObj) jobs.push(syncWithSheets('save_client', savedClientObj, true));
+      Promise.all(jobs).then(results => {
+        if (results.every(r => r && r.success)) {
+          showToast(`☁️ Venta #${saleId} respaldada en Google Sheets.`, 'success');
+        }
+      }).catch(() => {});
+    }
+  }
+
+  // ============================================================================
+  // ENCUADRADOR INTERACTIVO 1080×1080 (BACKOFFICE) + GALERÍA + TONOS
+  // ============================================================================
+  const adminCropperState = {
+    img: null,
+    scale: 1,
+    baseScale: 1,
+    offsetX: 0,
+    offsetY: 0,
+    rotation: 0,
+    bgColor: '#ffffff',
+    isDragging: false,
+    startX: 0,
+    startY: 0,
+    onConfirm: null
+  };
+
+  function drawAdminCropperCanvas() {
+    const canvas = document.getElementById('cropper-canvas');
+    if (!canvas || !adminCropperState.img) return;
+    const ctx = canvas.getContext('2d');
+    const size = canvas.width;
+    ctx.save();
+    ctx.fillStyle = adminCropperState.bgColor || '#ffffff';
+    ctx.fillRect(0, 0, size, size);
+    ctx.translate(size / 2 + adminCropperState.offsetX, size / 2 + adminCropperState.offsetY);
+    ctx.rotate((adminCropperState.rotation * Math.PI) / 180);
+    const totalScale = adminCropperState.baseScale * adminCropperState.scale;
+    const drawW = adminCropperState.img.width * totalScale;
+    const drawH = adminCropperState.img.height * totalScale;
+    ctx.drawImage(adminCropperState.img, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
+  }
+
+  function exportAdminCropper1080() {
+    if (!adminCropperState.img) return null;
+    const previewCanvas = document.getElementById('cropper-canvas');
+    const previewSize = previewCanvas ? previewCanvas.width : 600;
+    const OUT_SIZE = 1080;
+    const ratio = OUT_SIZE / previewSize;
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = OUT_SIZE;
+    outCanvas.height = OUT_SIZE;
+    const ctx = outCanvas.getContext('2d');
+    ctx.fillStyle = adminCropperState.bgColor || '#ffffff';
+    ctx.fillRect(0, 0, OUT_SIZE, OUT_SIZE);
+
+    ctx.save();
+    ctx.translate(OUT_SIZE / 2 + adminCropperState.offsetX * ratio, OUT_SIZE / 2 + adminCropperState.offsetY * ratio);
+    ctx.rotate((adminCropperState.rotation * Math.PI) / 180);
+    const totalScale = adminCropperState.baseScale * adminCropperState.scale * ratio;
+    const drawW = adminCropperState.img.width * totalScale;
+    const drawH = adminCropperState.img.height * totalScale;
+    ctx.drawImage(adminCropperState.img, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
+    return outCanvas.toDataURL('image/jpeg', 0.88);
+  }
+
+  function setAdminCropperZoomUI(newScale) {
+    const clamped = Math.max(0.45, Math.min(3, Number(newScale) || 1));
+    adminCropperState.scale = clamped;
+    const slider = document.getElementById('cropper-zoom-slider');
+    const label = document.getElementById('cropper-zoom-label');
+    if (slider) slider.value = clamped.toFixed(2);
+    if (label) label.textContent = `${Math.round(clamped * 100)}%`;
+    drawAdminCropperCanvas();
+  }
+
+  function fitAdminCropperImage(mode = 'contain') {
+    const canvas = document.getElementById('cropper-canvas');
+    if (!canvas || !adminCropperState.img) return;
+    const size = canvas.width;
+    const isRotated = (Math.abs(adminCropperState.rotation) % 180) === 90;
+    const iw = isRotated ? adminCropperState.img.height : adminCropperState.img.width;
+    const ih = isRotated ? adminCropperState.img.width : adminCropperState.img.height;
+    const containScale = Math.min(size / iw, size / ih);
+    const coverScale = Math.max(size / iw, size / ih);
+    adminCropperState.baseScale = containScale;
+    adminCropperState.offsetX = 0;
+    adminCropperState.offsetY = 0;
+    const targetZoom = mode === 'cover' ? Math.min(3, coverScale / containScale) : 1;
+    setAdminCropperZoomUI(targetZoom);
+  }
+
+  function openPhotoCropperAdmin(file, onConfirmCallback) {
+    if (!file) return;
+    const modal = document.getElementById('modal-photo-cropper');
+    if (!modal) {
+      compressImageAdmin(file, onConfirmCallback);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = function (evt) {
+      const img = new Image();
+      img.onload = function () {
+        adminCropperState.img = img;
+        adminCropperState.rotation = 0;
+        adminCropperState.bgColor = '#ffffff';
+        adminCropperState.onConfirm = onConfirmCallback;
+        document.querySelectorAll('#modal-photo-cropper .cropper-bg-dot').forEach(dot => {
+          dot.classList.toggle('active', dot.dataset.cropBg === '#ffffff');
+        });
+        const aspect = img.width / Math.max(1, img.height);
+        fitAdminCropperImage((aspect >= 0.88 && aspect <= 1.14) ? 'cover' : 'contain');
+        modal.style.display = 'flex';
+      };
+      img.src = evt.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function initPhotoCropperAdmin() {
+    const modal = document.getElementById('modal-photo-cropper');
+    const stage = document.getElementById('cropper-stage-wrap');
+    const slider = document.getElementById('cropper-zoom-slider');
+    const btnIn = document.getElementById('btn-cropper-zoom-in');
+    const btnOut = document.getElementById('btn-cropper-zoom-out');
+    const btnFit = document.getElementById('btn-cropper-fit');
+    const btnFill = document.getElementById('btn-cropper-fill');
+    const btnRot = document.getElementById('btn-cropper-rotate');
+    const btnCancel = document.getElementById('btn-cropper-cancel');
+    const btnClose = document.getElementById('btn-cropper-close');
+    const btnConfirm = document.getElementById('btn-cropper-confirm');
+
+    const closeCropper = () => {
+      if (modal) modal.style.display = 'none';
+      adminCropperState.onConfirm = null;
+    };
+
+    if (btnCancel) btnCancel.addEventListener('click', closeCropper);
+    if (btnClose) btnClose.addEventListener('click', closeCropper);
+    if (slider) slider.addEventListener('input', () => setAdminCropperZoomUI(parseFloat(slider.value)));
+    if (btnIn) btnIn.addEventListener('click', () => setAdminCropperZoomUI(adminCropperState.scale + 0.12));
+    if (btnOut) btnOut.addEventListener('click', () => setAdminCropperZoomUI(adminCropperState.scale - 0.12));
+    if (btnFit) btnFit.addEventListener('click', () => fitAdminCropperImage('contain'));
+    if (btnFill) btnFill.addEventListener('click', () => fitAdminCropperImage('cover'));
+    if (btnRot) {
+      btnRot.addEventListener('click', () => {
+        adminCropperState.rotation = (adminCropperState.rotation + 90) % 360;
+        fitAdminCropperImage('contain');
+      });
+    }
+
+    document.querySelectorAll('#modal-photo-cropper .cropper-bg-dot').forEach(dot => {
+      dot.addEventListener('click', () => {
+        adminCropperState.bgColor = dot.dataset.cropBg || '#ffffff';
+        document.querySelectorAll('#modal-photo-cropper .cropper-bg-dot').forEach(d => d.classList.remove('active'));
+        dot.classList.add('active');
+        drawAdminCropperCanvas();
+      });
+    });
+
+    if (stage) {
+      const getCanvasRatio = () => {
+        const c = document.getElementById('cropper-canvas');
+        const rect = stage.getBoundingClientRect();
+        return (c && rect.width > 0) ? (c.width / rect.width) : 2;
+      };
+      stage.addEventListener('pointerdown', (e) => {
+        adminCropperState.isDragging = true;
+        adminCropperState.startX = e.clientX;
+        adminCropperState.startY = e.clientY;
+        try { stage.setPointerCapture(e.pointerId); } catch (err) {}
+      });
+      stage.addEventListener('pointermove', (e) => {
+        if (!adminCropperState.isDragging) return;
+        const r = getCanvasRatio();
+        adminCropperState.offsetX += (e.clientX - adminCropperState.startX) * r;
+        adminCropperState.offsetY += (e.clientY - adminCropperState.startY) * r;
+        adminCropperState.startX = e.clientX;
+        adminCropperState.startY = e.clientY;
+        drawAdminCropperCanvas();
+      });
+      const stopDrag = () => { adminCropperState.isDragging = false; };
+      stage.addEventListener('pointerup', stopDrag);
+      stage.addEventListener('pointercancel', stopDrag);
+      stage.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.08 : -0.08;
+        setAdminCropperZoomUI(adminCropperState.scale + delta);
+      }, { passive: false });
+    }
+
+    if (btnConfirm) {
+      btnConfirm.addEventListener('click', () => {
+        const dataUrl = exportAdminCropper1080();
+        const cb = adminCropperState.onConfirm;
+        closeCropper();
+        if (dataUrl && typeof cb === 'function') cb(dataUrl);
+      });
+    }
+  }
+
+  let adminGalleryUrls = [];
+
+  function ensureAdminCategoryOption(selectEl, catValue) {
+    if (!selectEl || !catValue) return;
+    const exists = Array.from(selectEl.options).some(o => o.value === catValue);
+    if (!exists) {
+      const opt = document.createElement('option');
+      opt.value = catValue;
+      opt.textContent = catValue;
+      selectEl.appendChild(opt);
+    }
+  }
+
+  function renderAdminGallery() {
+    const container = document.getElementById('admin-gallery-container');
+    if (!container) return;
+    if (!adminGalleryUrls || adminGalleryUrls.length === 0) {
+      container.innerHTML = '<div class="pe-gallery-empty">Sin fotos adicionales aún. Pulsa <strong>+ Añadir Foto</strong> para cargar más vistas del insumo.</div>';
+      return;
+    }
+    container.innerHTML = adminGalleryUrls.map((url, idx) => `
+      <div class="pe-gallery-item">
+        <img src="${url || 'logo-yolo.png'}" alt="Foto ${idx + 2}" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
+        <div class="pe-gallery-item-actions">
+          <button type="button" class="pe-gallery-mini-btn" data-admin-gal-main="${idx}" title="Usar como principal">⭐</button>
+          <button type="button" class="pe-gallery-mini-btn del" data-admin-gal-del="${idx}" title="Quitar foto">✕</button>
+        </div>
+      </div>
+    `).join('');
+
+    container.querySelectorAll('[data-admin-gal-main]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.adminGalMain);
+        const picked = adminGalleryUrls[idx];
+        const mainInp = document.getElementById('prod-image-url');
+        const mainPrev = document.getElementById('prod-image-preview');
+        if (!picked || !mainInp) return;
+        const prevMain = mainInp.value.trim();
+        mainInp.value = picked;
+        if (mainPrev) mainPrev.src = picked;
+        adminGalleryUrls.splice(idx, 1);
+        if (prevMain && prevMain !== 'logo-yolo.png' && prevMain !== picked) {
+          adminGalleryUrls.unshift(prevMain);
+        }
+        renderAdminGallery();
+        showToast('⭐ Foto establecida como principal.', 'success');
+      });
+    });
+
+    container.querySelectorAll('[data-admin-gal-del]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.adminGalDel);
+        adminGalleryUrls.splice(idx, 1);
+        renderAdminGallery();
+      });
+    });
+  }
+
+  function addAdminToneRow(name = '', hex = '#d585ac', imgUrl = '') {
+    const container = document.getElementById('admin-tones-container');
+    if (!container) return;
+
+    const safeName = String(name || '').replace(/"/g, '&quot;');
+    const safeImg = String(imgUrl || '').replace(/"/g, '&quot;');
+    const hasCustomPhoto = !!(imgUrl && imgUrl !== 'logo-yolo.png');
+
+    const row = document.createElement('div');
+    row.className = 'pe-tone-row';
+    row.innerHTML = `
+      <div class="pe-tone-row-top">
+        <input type="color" class="pe-tone-color" value="${hex || '#d585ac'}" title="Elegir color del tono">
+        <input type="text" class="pe-tone-name form-input" value="${safeName}" placeholder="Nombre del tono / color (ej: Rosado, Blanco, Nude)">
+        <button type="button" class="btn-delete-tone" title="Eliminar tono">✕</button>
+      </div>
+      <div class="pe-tone-row-bottom">
+        <div class="pe-tone-img-wrap">
+          <img src="${imgUrl || 'logo-yolo.png'}" alt="Tono" class="pe-tone-thumb" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
+          <label class="pe-tone-upload-btn" title="Subir y encuadrar foto para este color">
+            📷 ${hasCustomPhoto ? 'Cambiar foto' : 'Subir foto (1080×1080)'}
+            <input type="file" class="pe-tone-file-input" accept="image/*" style="display:none;">
+          </label>
+          <span class="pe-tone-photo-status">${hasCustomPhoto ? '✅ Foto lista' : 'Usará foto principal'}</span>
+          <input type="hidden" class="pe-tone-img" value="${safeImg}">
+        </div>
+      </div>
+    `;
+
+    const fileInput = row.querySelector('.pe-tone-file-input');
+    const imgInput = row.querySelector('.pe-tone-img');
+    const thumbImg = row.querySelector('.pe-tone-thumb');
+    const statusLbl = row.querySelector('.pe-tone-photo-status');
+    const delBtn = row.querySelector('.btn-delete-tone');
+
+    if (fileInput) {
+      fileInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const prevToneUrl = imgInput.value.trim();
+        const prodId = document.getElementById('prod-id') ? document.getElementById('prod-id').value : '';
+        openPhotoCropperAdmin(file, async (dataUrl) => {
+          thumbImg.src = dataUrl;
+          if (statusLbl) statusLbl.textContent = '☁️ Subiendo...';
+          const res = await syncWithSheets('upload_photo', {
+            base64: dataUrl,
+            fileName: file.name || 'tono.jpg',
+            subfolder: 'tonos',
+            oldUrl: prevToneUrl,
+            productId: prodId
+          }, true);
+          if (res && res.success && res.data && res.data.url) {
+            imgInput.value = res.data.url;
+            thumbImg.src = res.data.url;
+            if (statusLbl) statusLbl.textContent = '☁️ Guardada en Drive';
+            showToast('☁️ Foto de tono 1080×1080 subida a Drive.', 'success');
+          } else {
+            imgInput.value = dataUrl;
+            if (statusLbl) statusLbl.textContent = '💾 Local';
+            showToast('💾 Foto de tono cargada localmente.', 'info');
+          }
+        });
+        fileInput.value = '';
+      });
+    }
+
+    if (delBtn) delBtn.addEventListener('click', () => row.remove());
+    container.appendChild(row);
+  }
+
+  function renderAdminTones(tonesList) {
+    const container = document.getElementById('admin-tones-container');
+    if (!container) return;
+    container.innerHTML = '';
+    (tonesList || []).forEach(t => {
+      addAdminToneRow(t.nombre || '', t.hex || '#d585ac', t.imagenURL || '');
+    });
+    const addBtn = document.getElementById('btn-admin-add-tone');
+    if (addBtn) addBtn.onclick = () => addAdminToneRow('', '#d585ac', '');
+  }
+
+  // ============================================================================
+  // FORMULARIO DE PRODUCTO CON SKU ÚNICO, TONOS Y GALERÍA
+  // ============================================================================
+  function openProductModal(prod = null) {
+    const modal = document.getElementById('modal-product-entry');
+    const form = document.getElementById('form-product-entry');
+    const title = document.getElementById('modal-product-title');
+    const skuInput = document.getElementById('prod-sku');
+    if (!modal || !form) return;
+
+    const delBtn = document.getElementById('btn-delete-product-admin');
+    const catSel = document.getElementById('prod-category');
+    const statusEl = document.getElementById('prod-upload-status');
+    populateAdminCategorySelect(prod ? prod.categoria : '');
+    form.reset();
+    if (statusEl) statusEl.textContent = '';
+
+    if (prod) {
+      title.textContent = "✏️ Editar Insumo";
+      document.getElementById('prod-id').value = prod.id;
+      document.getElementById('prod-name').value = prod.nombre;
+      ensureAdminCategoryOption(catSel, prod.categoria);
+      if (catSel) catSel.value = prod.categoria;
+      skuInput.value = prod.sku || generateUniqueProductSKU(prod.categoria, state.products);
+      document.getElementById('prod-desc').value = prod.descripcion || '';
+      const imgInput = document.getElementById('prod-image-url');
+      const imgPrev = document.getElementById('prod-image-preview');
+      if (imgInput) imgInput.value = prod.imagenURL || 'logo-yolo.png';
+      if (imgPrev) imgPrev.src = prod.imagenURL || 'logo-yolo.png';
+      document.getElementById('prod-price-usd').value = prod.precioUSD;
+      document.getElementById('prod-cost-usd').value = prod.costoUSD || 0;
+      document.getElementById('prod-stock').value = prod.stockActual;
+      document.getElementById('prod-stock-min').value = prod.stockMinimo || 5;
+      document.getElementById('prod-featured').value = prod.destacado || 'NO';
+      if (delBtn) delBtn.style.display = 'inline-block';
+      adminGalleryUrls = Array.isArray(prod.galeria) ? prod.galeria.filter(Boolean) : [];
+      renderAdminGallery();
+      renderAdminTones(prod.colores || []);
+    } else {
+      title.textContent = "✨ Registrar Nuevo Insumo";
+      document.getElementById('prod-id').value = '';
+      const initialCat = (catSel && catSel.value) || 'Esmaltes Semipermanentes';
+      skuInput.value = generateUniqueProductSKU(initialCat, state.products);
+      const imgPrev = document.getElementById('prod-image-preview');
+      if (imgPrev) imgPrev.src = 'logo-yolo.png';
+      if (delBtn) delBtn.style.display = 'none';
+      adminGalleryUrls = [];
+      renderAdminGallery();
+      renderAdminTones([]);
+    }
+
+    updateProductBcvLivePreview();
+    modal.style.display = 'flex';
+  }
+
+  async function handleSaveProduct(e) {
+    e.preventDefault();
+    const id = document.getElementById('prod-id').value;
+    const name = document.getElementById('prod-name').value.trim();
+    const category = document.getElementById('prod-category').value;
+    let sku = document.getElementById('prod-sku').value.trim();
+    const desc = document.getElementById('prod-desc').value.trim();
+    const price = parseFloat(String(document.getElementById('prod-price-usd').value || '').replace(',', '.'));
+    const cost = parseFloat(String(document.getElementById('prod-cost-usd').value || '0').replace(',', '.')) || 0;
+    const stock = parseInt(document.getElementById('prod-stock').value || '0', 10) || 0;
+    const stockMin = parseInt(document.getElementById('prod-stock-min').value || '5', 10) || 5;
+    const featured = document.getElementById('prod-featured').value;
+
+    const imgInput = document.getElementById('prod-image-url');
+    const imgUrl = (imgInput && imgInput.value.trim()) ? imgInput.value.trim() : 'logo-yolo.png';
+
+    if (!name || isNaN(price)) {
+      showToast("Ingresa nombre y precio del insumo.", "error");
+      return;
+    }
+
+    if (!sku) {
+      sku = generateUniqueProductSKU(category, state.products);
+    }
+
+    // Recopilar tonos / colores
+    const toneRows = document.querySelectorAll('#admin-tones-container .pe-tone-row');
+    const collectedTones = [];
+    toneRows.forEach(r => {
+      const hex = r.querySelector('.pe-tone-color').value;
+      const tName = r.querySelector('.pe-tone-name').value.trim();
+      const tImg = r.querySelector('.pe-tone-img').value.trim();
+      if (tName) {
+        collectedTones.push({
+          nombre: tName,
+          hex: hex,
+          imagenURL: tImg || imgUrl
+        });
+      }
+    });
+
+    // Galería adicional limpia
+    const cleanGallery = (adminGalleryUrls || [])
+      .map(u => String(u || '').trim())
+      .filter((u, idx, arr) => u && u !== imgUrl && arr.indexOf(u) === idx);
+
+    let savedObj = null;
+    const isCreatingNew = !id;
+
+    if (id) {
+      const existing = state.products.find(p => p.id === id);
+      if (existing) {
+        existing.nombre = name;
+        existing.categoria = category;
+        existing.sku = sku;
+        existing.descripcion = desc;
+        existing.imagenURL = imgUrl;
+        existing.precioUSD = price;
+        existing.costoUSD = cost;
+        existing.stockActual = stock;
+        existing.stockMinimo = stockMin;
+        existing.destacado = featured;
+        if (collectedTones.length > 0) existing.colores = collectedTones;
+        else delete existing.colores;
+        if (cleanGallery.length > 0) existing.galeria = cleanGallery;
+        else delete existing.galeria;
+        savedObj = existing;
+      }
+    } else {
+      const newId = generateUniqueRecordId('TY-PROD', state.products, 3);
+      // Revalidar SKU único por si la lista cambió tras abrir el modal
+      if ((state.products || []).some(p => String(p.sku || '').toUpperCase() === sku.toUpperCase())) {
+        sku = generateUniqueProductSKU(category, state.products);
+      }
+      savedObj = {
+        id: newId,
+        sku: sku,
+        nombre: name,
+        categoria: category,
+        descripcion: desc,
+        precioUSD: price,
+        costoUSD: cost,
+        stockActual: stock,
+        stockMinimo: stockMin,
+        unidad: "Unidad",
+        destacado: featured,
+        activo: "SI",
+        imagenURL: imgUrl
+      };
+      if (collectedTones.length > 0) savedObj.colores = collectedTones;
+      if (cleanGallery.length > 0) savedObj.galeria = cleanGallery;
+      state.products.push(savedObj);
+    }
+
+    saveState();
+    renderInventoryTable();
+    renderRatesLivePreview();
+    renderAdminDashboard();
+
+    const submitBtn = e.target && e.target.querySelector ? e.target.querySelector('button[type="submit"]') : null;
+    const prevBtnTxt = submitBtn ? submitBtn.textContent : '';
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = '☁️ Guardando...';
+    }
+
+    let cloudOk = false;
+    if (state.config.sheetsApiUrl && savedObj) {
+      syncGalleriesFallbackAdmin();
+      const cloudPayload = Object.assign({}, savedObj, { isNew: isCreatingNew });
+      const res = await syncWithSheets('save_product', cloudPayload, true);
+      cloudOk = !!(res && res.success);
+      if (cloudOk && res.data && res.data.product && res.data.product.id) {
+        savedObj.id = res.data.product.id;
+        saveState();
+        renderInventoryTable();
+      }
+    }
+
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = prevBtnTxt || 'Guardar Insumo';
+    }
+
+    document.getElementById('modal-product-entry').style.display = 'none';
+    const pr = computePublicBcvPrice(price);
+    if (cost > price) {
+      showToast(`Ojo: tu Costo Compra ($${cost.toFixed(2)}) quedó mayor que el Precio Venta Base ($${price.toFixed(2)}).`, "error");
+    }
+    showToast(
+      cloudOk
+        ? `☁️ "${name}" guardado en la nube · Público: $${pr.publishedBcv.toFixed(2)} BCV (${formatBsVE(pr.bsAmount)})`
+        : `Guardado local (${sku}) · Público: $${pr.publishedBcv.toFixed(2)} BCV`,
+      "success"
+    );
+  }
+
+  // ============================================================================
+  // REGISTRO DE MOVIMIENTOS FINANCIEROS MANUALES
+  // ============================================================================
+  function handleSaveFinance(e) {
+    e.preventDefault();
+    const type = document.getElementById('fin-type').value;
+    const category = document.getElementById('fin-category').value;
+    const desc = document.getElementById('fin-description').value.trim();
+    const account = normalizePaymentAccount(document.getElementById('fin-account').value);
+    const date = document.getElementById('fin-date').value || getLocalDateISO();
+    const amountUSD = parseFloat(String(document.getElementById('fin-amount-usd').value || '').replace(',', '.'));
+    const rate = Number(state.config.rateBCV || 887.30);
+    const bsRaw = parseFloat(String(document.getElementById('fin-amount-bs').value || '').replace(',', '.'));
+    const amountBs = (!isNaN(bsRaw) && bsRaw > 0) ? bsRaw : (amountUSD * rate);
+    const ref = document.getElementById('fin-ref').value.trim();
+
+    if (!desc || isNaN(amountUSD) || amountUSD <= 0) {
+      showToast("Ingresa una descripción y monto válido.", "error");
+      return;
+    }
+
+    // Adjudicación de venta a clienta CRM / WhatsApp
+    let assignedClient = null;
+    const clientSelectVal = document.getElementById('fin-client-select') ? document.getElementById('fin-client-select').value : '';
+    const qName = document.getElementById('fin-quick-name') ? document.getElementById('fin-quick-name').value.trim() : '';
+    const qPhone = document.getElementById('fin-quick-phone') ? document.getElementById('fin-quick-phone').value.trim() : '';
+    const qSalon = document.getElementById('fin-quick-salon') ? document.getElementById('fin-quick-salon').value.trim() : '';
+    const qZone = document.getElementById('fin-quick-zone') ? document.getElementById('fin-quick-zone').value.trim() : '';
+
+    if (qName && qPhone) {
+      assignedClient = {
+        id: generateUniqueRecordId('CLI', state.clients, 3),
+        nombre: qName,
+        telefono: qPhone,
+        salonNegocio: qSalon || 'Estudio de Uñas',
+        zonaMaracaibo: qZone || 'Maracaibo',
+        nivelFidelidad: '🌟 Manicurista VIP Yolo',
+        totalPedidos: 1,
+        totalCompradoUSD: amountUSD,
+        instagram: ""
+      };
+      state.clients.push(assignedClient);
+      if (state.config.sheetsApiUrl) {
+        syncWithSheets('save_client', assignedClient);
+      }
+    } else if (clientSelectVal) {
+      const idx = state.clients.findIndex(c => (c.id || c.telefono) === clientSelectVal);
+      if (idx >= 0) {
+        state.clients[idx].totalPedidos = (state.clients[idx].totalPedidos || 0) + 1;
+        state.clients[idx].totalCompradoUSD = (state.clients[idx].totalCompradoUSD || 0) + amountUSD;
+        assignedClient = state.clients[idx];
+        if (state.config.sheetsApiUrl) {
+          syncWithSheets('save_client', state.clients[idx]);
+        }
+      }
+    }
+
+    const newFinId = generateUniqueRecordId('TY-FIN', state.finances, 4);
+    const newEntry = {
+      id: newFinId,
+      fecha: date,
+      tipo: type,
+      categoria: category,
+      descripcion: desc,
+      cuentaMetodo: account,
+      cuenta: account,
+      montoUSD: amountUSD,
+      montoBs: amountBs,
+      tasaBCV: rate,
+      idReferencia: ref,
+      referencia: ref,
+      clienteId: assignedClient ? assignedClient.id : null,
+      clienteNombre: assignedClient ? assignedClient.nombre : null,
+      cliente: assignedClient ? assignedClient.nombre : "",
+      clienteTelefono: assignedClient ? assignedClient.telefono : null,
+      notas: assignedClient ? `Venta manual adjudicada a ${assignedClient.nombre} (${assignedClient.telefono})` : "Registrado manualmente en panel administrativo"
+    };
+
+    state.finances.unshift(newEntry);
+    saveState();
+    renderFinancesTable();
+    renderAdminDashboard();
+    renderClientsGrid();
+
+    if (state.config.sheetsApiUrl) {
+      syncWithSheets('save_finance_movement', newEntry);
+    }
+
+    document.getElementById('modal-finance-entry').style.display = 'none';
+    showToast(assignedClient ? `✅ Movimiento adjudicado a ${assignedClient.nombre} con éxito.` : "Movimiento financiero registrado.", "success");
+  }
+
+  // ============================================================================
+  // REGISTRAR NUEVA CLIENTA EN CRM
+  // ============================================================================
+  function handleSaveClient(e) {
+    e.preventDefault();
+    const name = document.getElementById('crm-name').value.trim();
+    const phone = document.getElementById('crm-phone').value.trim();
+    const salon = document.getElementById('crm-salon').value.trim() || 'Estudio de Uñas';
+    const zone = document.getElementById('crm-zone').value.trim() || 'Maracaibo';
+    const tier = document.getElementById('crm-tier').value;
+
+    if (!name || !phone) {
+      showToast("Ingresa nombre y teléfono de la manicurista.", "error");
+      return;
+    }
+
+    const newClient = {
+      id: generateUniqueRecordId('CLI', state.clients, 3),
+      nombre: name,
+      telefono: phone,
+      salonNegocio: salon,
+      zonaMaracaibo: zone,
+      nivelFidelidad: tier,
+      totalPedidos: 1,
+      totalCompradoUSD: 0,
+      instagram: ""
+    };
+
+    state.clients.push(newClient);
+    saveState();
+    renderClientsGrid();
+
+    document.getElementById('modal-client-entry').style.display = 'none';
+    showToast("¡Manicurista agregada al Club VIP!", "success");
+  }
+
+  function loadSettingsInputs() {
+    const sheetsUrlInput = document.getElementById('cfg-sheets-api-url');
+    if (sheetsUrlInput) sheetsUrlInput.value = state.config.sheetsApiUrl || DEFAULT_SHEETS_URL;
+    const rateInput = document.getElementById('cfg-rate-bcv');
+    if (rateInput) rateInput.value = Number(state.config.rateBCV || 939.56).toFixed(2);
+
+    // Panel de Tasas Referenciales y Tasa Fija de Tienda
+    const modeSel = document.getElementById('cfg-pricing-mode');
+    if (modeSel) modeSel.value = state.config.pricingMode || (Number(state.config.tasaFijaTienda) > 0 ? 'manual' : 'auto_binance');
+    const fixedInp = document.getElementById('cfg-fixed-rate-bs');
+    if (fixedInp) fixedInp.value = Number(state.config.tasaFijaTienda || 0) > 0 ? Number(state.config.tasaFijaTienda).toFixed(2) : '';
+    const roundSel = document.getElementById('cfg-price-rounding');
+    if (roundSel) roundSel.value = state.config.priceRoundingMode || 'ceil_half';
+    renderRatesReferenceUI();
+    const waInput = document.getElementById('cfg-whatsapp');
+    if (waInput) waInput.value = state.config.whatsappNumber || '584146553430';
+
+    // Estado visual de PINs individuales por usuario
+    const hashes = (state.config && state.config.userPinHashes && typeof state.config.userPinHashes === 'object')
+      ? state.config.userPinHashes
+      : {};
+    ['iyasely', 'carlos', 'moises'].forEach(uid => {
+      const badge = document.getElementById(`pin-status-${uid}`);
+      if (badge) {
+        const isCustom = !!hashes[uid];
+        badge.className = `pin-status-badge ${isCustom ? 'custom' : 'initial'}`;
+        badge.textContent = isCustom ? '✅ Personalizado' : '⚠️ PIN inicial';
+      }
+    });
+    const delivKmInput = document.getElementById('cfg-delivery-per-km');
+    if (delivKmInput) delivKmInput.value = 0.50;
+
+    const cashDiscInput = document.getElementById('cfg-cash-discount');
+    if (cashDiscInput) cashDiscInput.value = 0;
+
+    const heroBgImgInput = document.getElementById('cfg-hero-bg-img');
+    if (heroBgImgInput) heroBgImgInput.value = state.config.heroBgImage || 'hero-banner-shelf.jpg';
+
+    const heroBgOpacityInput = document.getElementById('cfg-hero-bg-opacity');
+    if (heroBgOpacityInput) heroBgOpacityInput.value = state.config.heroBgOpacity !== undefined ? state.config.heroBgOpacity : 35;
+
+    // Reglas del Club Manicurista VIP (Dueños)
+    if (document.getElementById('cfg-vip-active')) {
+      document.getElementById('cfg-vip-active').value = (state.config.vipClubActive !== false) ? 'true' : 'false';
+    }
+    if (document.getElementById('cfg-vip-min-orders')) {
+      document.getElementById('cfg-vip-min-orders').value = state.config.vipMinOrders || 5;
+    }
+    if (document.getElementById('cfg-vip-discount-percent')) {
+      document.getElementById('cfg-vip-discount-percent').value = state.config.vipDiscountPercent || 10;
+    }
+
+    // Cuentas de Pago
+    try {
+      const pmSettings = JSON.parse(localStorage.getItem('ty_payment_settings') || '{}');
+      const bankSelect = document.getElementById('cfg-pm-bank');
+      if (bankSelect) {
+        const savedBank = pmSettings.pmBank || 'Banesco (0134)';
+        let found = false;
+        for (let opt of bankSelect.options) {
+          if (opt.value === savedBank || opt.text.includes(savedBank) || savedBank.includes(opt.value)) {
+            bankSelect.value = opt.value;
+            found = true;
+            break;
+          }
+        }
+        if (!found) bankSelect.value = 'Banesco (0134)';
+      }
+      if (document.getElementById('cfg-pm-id')) document.getElementById('cfg-pm-id').value = pmSettings.pmId || 'V-28123456';
+      if (document.getElementById('cfg-pm-phone')) document.getElementById('cfg-pm-phone').value = pmSettings.pmPhone || '0414-6553430';
+      if (document.getElementById('cfg-binance-id')) document.getElementById('cfg-binance-id').value = pmSettings.binanceId || '829140291';
+      if (document.getElementById('cfg-binance-email')) document.getElementById('cfg-binance-email').value = pmSettings.binanceEmail || 'pagos@tiendasyolo.com';
+      if (document.getElementById('cfg-zelle-email')) document.getElementById('cfg-zelle-email').value = pmSettings.zelleEmail || 'tiendasyolove@gmail.com';
+      if (document.getElementById('cfg-cash-notes')) document.getElementById('cfg-cash-notes').value = pmSettings.cashNotes || 'Solo billetes en buen estado sin roturas.';
+    } catch(e){}
+
+    // Banners & Textos
+    try {
+      const bSettings = JSON.parse(localStorage.getItem('ty_banner_settings') || '{}');
+      if (document.getElementById('cfg-banner-title')) document.getElementById('cfg-banner-title').value = bSettings.heroTitle || 'Insumos Profesionales para Manicuristas de Alto Nivel';
+      if (document.getElementById('cfg-banner-desc')) document.getElementById('cfg-banner-desc').value = bSettings.heroDesc || 'Todo para tu mesa de trabajo: Esmaltes M&Y, Base Rubber, Geles Constructores, Spider Gel, Pinceles Liner y Kits para Principiantes con entrega inmediata en Maracaibo y envíos a toda Venezuela.';
+      if (document.getElementById('cfg-banner-quote')) document.getElementById('cfg-banner-quote').value = bSettings.heroQuote || 'Tiendas Yolo® — Maracaibo';
+      if (document.getElementById('cfg-top-announcement')) document.getElementById('cfg-top-announcement').value = bSettings.topAnnouncement || '📍 Delivery en Maracaibo con cobro según destino';
+    } catch(e){}
+
+    const curVer = localStorage.getItem('ty_system_version') || 'v3.2_Oficial';
+    const lblVer = document.getElementById('lbl-system-version-active');
+    if (lblVer) lblVer.textContent = `Versión: ${curVer.slice(0, 12)}`;
+  }
+
+  // ============================================================================
+  // EXPORTACIONES CSV
+  // ============================================================================
+  function exportToCSV(filename, rows) {
+    let csvFile = '\uFEFF';
+    for (let i = 0; i < rows.length; i++) {
+      let line = rows[i].map(val => {
+        let str = val === null || val === undefined ? '' : String(val);
+        return '"' + str.replace(/"/g, '""') + '"';
+      }).join(',');
+      csvFile += line + '\n';
+    }
+
+    let blob = new Blob([csvFile], { type: 'text/csv;charset=utf-8;' });
+    let link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    link.click();
+  }
+
+  // ============================================================================
+  // TOASTS
+  // ============================================================================
+  function showToast(message, type = 'info') {
+    const container = document.getElementById('toast-notification-container');
+    if (!container) return;
+
+    // Mantener máximo 2 notificaciones visibles para nunca tapar la pantalla en móvil
+    while (container.children.length >= 2) {
+      container.firstElementChild.remove();
+    }
+
+    const toast = document.createElement('div');
+    toast.className = `toast-msg ${type}`;
+    let icon = type === 'success' ? '✅' : (type === 'error' ? '⚠️' : 'ℹ️');
+    const cleanMsg = String(message || '').replace(/^(✅|⚠️|ℹ️)\s*/, '');
+    toast.innerHTML = `<span>${icon}</span> <span>${cleanMsg}</span>`;
+    container.appendChild(toast);
+
+    setTimeout(() => {
+      toast.style.opacity = '0';
+      toast.style.transition = 'all 0.3s ease';
+      setTimeout(() => toast.remove(), 300);
+    }, 3200);
+  }
+
+  // ============================================================================
+  // EVENTOS Y PESTAÑAS
+  // ============================================================================
+  function setupEventListeners() {
+    // PIN Lock
+    const btnUnlock = document.getElementById('btn-unlock-pin');
+    if (btnUnlock) btnUnlock.addEventListener('click', handleUnlock);
+
+    const pinInput = document.getElementById('input-admin-pin');
+    if (pinInput) {
+      pinInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') handleUnlock();
+      });
+    }
+
+    const btnLockSession = document.getElementById('btn-lock-session');
+    if (btnLockSession) btnLockSession.addEventListener('click', handleLockSession);
+
+    // Header Controls Luxury
+    const btnReportZ = document.getElementById('btn-topbar-report-z');
+    if (btnReportZ) btnReportZ.addEventListener('click', generateDailyCashReport);
+
+    const btnOpenReportZ = document.getElementById('btn-open-report-z');
+    if (btnOpenReportZ) btnOpenReportZ.addEventListener('click', generateDailyCashReport);
+
+    const btnTopbarGuide = document.getElementById('btn-topbar-guide');
+    if (btnTopbarGuide) {
+      btnTopbarGuide.addEventListener('click', () => {
+        const guideTabBtn = document.querySelector('[data-tab="admin-guide"]');
+        if (guideTabBtn) guideTabBtn.click();
+      });
+    }
+
+    const topbarBcvPill = document.getElementById('topbar-bcv-pill');
+    if (topbarBcvPill) {
+      topbarBcvPill.addEventListener('click', () => fetchLiveBcvRateAdmin(true));
+    }
+
+    const topbarCloudPill = document.getElementById('topbar-cloud-pill');
+    if (topbarCloudPill) {
+      topbarCloudPill.addEventListener('click', () => {
+        syncWithSheets('ping');
+      });
+    }
+
+    // Modo Oscuro
+    const btnTheme = document.getElementById('btn-toggle-theme');
+    if (btnTheme) {
+      btnTheme.addEventListener('click', () => {
+        const isDark = document.body.classList.toggle('theme-dark');
+        document.documentElement.classList.toggle('theme-dark', isDark);
+        localStorage.setItem('TY_THEME', isDark ? 'dark' : 'light');
+      });
+    }
+
+    if (localStorage.getItem('TY_THEME') === 'dark') {
+      document.body.classList.add('theme-dark');
+      document.documentElement.classList.add('theme-dark');
+    }
+
+    // Tabs
+    document.querySelectorAll('.admin-tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.tab;
+        state.adminTab = tab;
+        document.querySelectorAll('.admin-tab-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+
+        document.querySelectorAll('.admin-subtab-content').forEach(p => p.style.display = 'none');
+        const activeP = document.getElementById(`subtab-${tab}`);
+        if (activeP) activeP.style.display = 'block';
+
+        if (tab === 'admin-dashboard') renderAdminDashboard();
+        if (tab === 'admin-sales') renderSalesModule();
+        if (tab === 'admin-orders') renderAdminOrders();
+        if (tab === 'admin-quotes') renderAdminQuotes();
+        if (tab === 'admin-finances') renderFinancesTable();
+        if (tab === 'admin-inventory') renderInventoryTable();
+        if (tab === 'admin-clients') renderClientsGrid();
+        if (tab === 'admin-settings') loadSettingsInputs();
+      });
+    });
+
+    // Accesos rápidos del Dashboard
+    const btnDashNewSale = document.getElementById('btn-dash-new-sale');
+    if (btnDashNewSale) btnDashNewSale.addEventListener('click', openDirectSaleModal);
+
+    const btnDashGoSales = document.getElementById('btn-dash-go-sales');
+    if (btnDashGoSales) {
+      btnDashGoSales.addEventListener('click', () => {
+        const salesTab = document.querySelector('[data-tab="admin-sales"]');
+        if (salesTab) salesTab.click();
+      });
+    }
+
+    // Panel de Tasas de Referencia & Tasa Fija Tienda
+    const btnDashRefRates = document.getElementById('btn-dash-refresh-rates');
+    if (btnDashRefRates) btnDashRefRates.addEventListener('click', () => fetchLiveBcvRateAdmin(true));
+
+    const btnCfgRefRates = document.getElementById('btn-cfg-refresh-rates');
+    if (btnCfgRefRates) btnCfgRefRates.addEventListener('click', () => fetchLiveBcvRateAdmin(true));
+
+    const btnDashCfgRates = document.getElementById('btn-dash-config-rates');
+    if (btnDashCfgRates) {
+      btnDashCfgRates.addEventListener('click', () => {
+        const cfgTab = document.querySelector('[data-tab="admin-settings"]');
+        if (cfgTab) cfgTab.click();
+        setTimeout(() => {
+          const card = document.getElementById('card-rates-control');
+          if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 80);
+      });
+    }
+
+    ['cfg-pricing-mode', 'cfg-fixed-rate-bs', 'cfg-price-rounding'].forEach(elId => {
+      const el = document.getElementById(elId);
+      if (el) {
+        el.addEventListener('input', renderRatesLivePreview);
+        el.addEventListener('change', renderRatesLivePreview);
+      }
+    });
+
+    const btnCopyBin = document.getElementById('btn-copy-binance-to-fixed');
+    if (btnCopyBin) {
+      btnCopyBin.addEventListener('click', () => {
+        const inp = document.getElementById('cfg-fixed-rate-bs');
+        const modeSel = document.getElementById('cfg-pricing-mode');
+        if (inp && Number(state.config.rateBinance) > 0) inp.value = Number(state.config.rateBinance).toFixed(2);
+        if (modeSel) modeSel.value = 'manual';
+        renderRatesLivePreview();
+      });
+    }
+
+    const btnCopyEur = document.getElementById('btn-copy-eur-to-fixed');
+    if (btnCopyEur) {
+      btnCopyEur.addEventListener('click', () => {
+        const inp = document.getElementById('cfg-fixed-rate-bs');
+        const modeSel = document.getElementById('cfg-pricing-mode');
+        if (inp && Number(state.config.rateBCVEuro) > 0) inp.value = Number(state.config.rateBCVEuro).toFixed(2);
+        if (modeSel) modeSel.value = 'manual';
+        renderRatesLivePreview();
+      });
+    }
+
+    const btnCopyUsd = document.getElementById('btn-copy-usd-to-fixed');
+    if (btnCopyUsd) {
+      btnCopyUsd.addEventListener('click', () => {
+        const inp = document.getElementById('cfg-fixed-rate-bs');
+        const modeSel = document.getElementById('cfg-pricing-mode');
+        if (inp && Number(state.config.rateBCV) > 0) inp.value = Number(state.config.rateBCV).toFixed(2);
+        if (modeSel) modeSel.value = 'manual';
+        renderRatesLivePreview();
+      });
+    }
+
+    const btnSaveRatesPolicy = document.getElementById('btn-save-rates-policy');
+    if (btnSaveRatesPolicy) btnSaveRatesPolicy.addEventListener('click', saveRatesPolicyToCloud);
+
+    const prodPriceInput = document.getElementById('prod-price-usd');
+    if (prodPriceInput) prodPriceInput.addEventListener('input', updateProductBcvLivePreview);
+
+    // Módulo Registro de Ventas Efectivas
+    const btnOpenDirectSale = document.getElementById('btn-open-direct-sale');
+    if (btnOpenDirectSale) btnOpenDirectSale.addEventListener('click', openDirectSaleModal);
+
+    const btnExportSalesCsv = document.getElementById('btn-export-sales-csv');
+    if (btnExportSalesCsv) btnExportSalesCsv.addEventListener('click', exportFilteredSalesCSV);
+
+    document.querySelectorAll('.btn-sales-period').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const period = btn.dataset.salesPeriod;
+        document.querySelectorAll('.btn-sales-period').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.salesPeriod = period;
+
+        const customBox = document.getElementById('sales-custom-range-inputs');
+        if (customBox) customBox.style.display = period === 'custom' ? 'flex' : 'none';
+        if (period !== 'custom') renderSalesModule();
+      });
+    });
+
+    const btnApplySalesRange = document.getElementById('btn-apply-sales-custom-range');
+    if (btnApplySalesRange) {
+      btnApplySalesRange.addEventListener('click', () => {
+        const from = document.getElementById('sales-range-from')?.value;
+        const to = document.getElementById('sales-range-to')?.value;
+        if (!from || !to) {
+          showToast("Selecciona las fechas 'Desde' y 'Hasta'.", "info");
+          return;
+        }
+        state.salesCustomFrom = from;
+        state.salesCustomTo = to;
+        state.salesPeriod = 'custom';
+        renderSalesModule();
+        showToast(`Ventas filtradas del ${formatDateVE(from)} al ${formatDateVE(to)}`, "info");
+      });
+    }
+
+    document.querySelectorAll('[data-sales-channel]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-sales-channel]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.salesChannel = btn.dataset.salesChannel;
+        renderSalesModule();
+      });
+    });
+
+    const toggleVoided = document.getElementById('sales-toggle-voided');
+    if (toggleVoided) {
+      toggleVoided.addEventListener('change', (e) => {
+        state.salesShowVoided = !!e.target.checked;
+        renderSalesModule();
+      });
+    }
+
+    const salesSearch = document.getElementById('sales-search-input');
+    if (salesSearch) {
+      salesSearch.addEventListener('input', (e) => {
+        state.salesSearch = e.target.value;
+        renderSalesModule();
+      });
+    }
+
+    // Modal Venta Directa
+    const dsClientSelect = document.getElementById('ds-client-select');
+    if (dsClientSelect) {
+      dsClientSelect.addEventListener('change', () => {
+        const val = dsClientSelect.value;
+        const nameEl = document.getElementById('ds-client-name');
+        const phoneEl = document.getElementById('ds-client-phone');
+        const salonEl = document.getElementById('ds-client-salon');
+        if (!val) return;
+        const cli = (state.clients || []).find(c => (c.id || c.telefono || c.nombre) === val);
+        if (cli) {
+          if (nameEl) nameEl.value = cli.nombre || '';
+          if (phoneEl) phoneEl.value = cli.telefono || '';
+          if (salonEl) salonEl.value = [cli.salonNegocio, cli.zonaMaracaibo].filter(Boolean).join(' · ');
+        }
+      });
+    }
+
+    const dsProdFilter = document.getElementById('ds-prod-filter');
+    if (dsProdFilter) {
+      dsProdFilter.addEventListener('input', (e) => populateDirectSaleProducts(e.target.value));
+    }
+
+    const dsProdSelect = document.getElementById('ds-prod-select');
+    if (dsProdSelect) dsProdSelect.addEventListener('change', handleDirectSaleProductChange);
+
+    const btnDsAdd = document.getElementById('btn-ds-add-item');
+    if (btnDsAdd) btnDsAdd.addEventListener('click', handleAddDirectSaleCatalogItem);
+
+    const btnToggleDsCustom = document.getElementById('btn-toggle-ds-custom');
+    if (btnToggleDsCustom) {
+      btnToggleDsCustom.addEventListener('click', () => {
+        const box = document.getElementById('ds-custom-item-box');
+        if (box) box.style.display = box.style.display === 'none' ? 'block' : 'none';
+      });
+    }
+
+    const btnDsAddCustom = document.getElementById('btn-ds-add-custom');
+    if (btnDsAddCustom) btnDsAddCustom.addEventListener('click', handleAddDirectSaleCustomItem);
+
+    const formDirectSale = document.getElementById('form-direct-sale');
+    if (formDirectSale) formDirectSale.addEventListener('submit', handleSaveDirectSale);
+
+    // Puente desde Modal Finanzas -> Registro de Ventas
+    const btnFinBridge = document.getElementById('btn-fin-bridge-to-sale');
+    if (btnFinBridge) {
+      btnFinBridge.addEventListener('click', () => {
+        const mFin = document.getElementById('modal-finance-entry');
+        if (mFin) mFin.style.display = 'none';
+        const salesTab = document.querySelector('[data-tab="admin-sales"]');
+        if (salesTab) salesTab.click();
+        openDirectSaleModal();
+      });
+    }
+
+    // Filtros de Pedidos
+    document.querySelectorAll('[data-order-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-order-filter]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderAdminOrders(btn.dataset.orderFilter);
+      });
+    });
+
+    // Filtros de Período Contable en Finanzas (exclusivo de Finanzas)
+    document.querySelectorAll('.btn-filter-date:not(.btn-sales-period)').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const period = btn.dataset.period;
+        document.querySelectorAll('.btn-filter-date:not(.btn-sales-period)').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.financeDatePeriod = period;
+
+        const customBox = document.getElementById('finance-custom-range-inputs');
+        if (customBox) {
+          customBox.style.display = period === 'custom' ? 'flex' : 'none';
+        }
+
+        if (period !== 'custom') {
+          renderFinancesTable();
+        }
+      });
+    });
+
+    const btnApplyCustom = document.getElementById('btn-apply-custom-range');
+    if (btnApplyCustom) {
+      btnApplyCustom.addEventListener('click', () => {
+        const from = document.getElementById('fin-range-from').value;
+        const to = document.getElementById('fin-range-to').value;
+        if (!from || !to) {
+          showToast("Selecciona las fechas 'Desde' y 'Hasta'.", "warning");
+          return;
+        }
+        state.financeCustomFrom = from;
+        state.financeCustomTo = to;
+        renderFinancesTable();
+        showToast(`Período contable filtrado: ${from} al ${to}`, "info");
+      });
+    }
+
+    // Modales Cerrar
+    document.querySelectorAll('[data-close-modal]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const m = document.getElementById(btn.dataset.closeModal);
+        if (m) m.style.display = 'none';
+      });
+    });
+
+    // Formularios
+    const btnNewProd = document.getElementById('btn-new-product');
+    if (btnNewProd) btnNewProd.addEventListener('click', () => openProductModal(null));
+
+    const formProd = document.getElementById('form-product-entry');
+    if (formProd) formProd.addEventListener('submit', handleSaveProduct);
+
+    // Eliminar insumo desde el modal de Inventario (local + nube + foto en Drive)
+    const btnDelProdAdmin = document.getElementById('btn-delete-product-admin');
+    if (btnDelProdAdmin) {
+      btnDelProdAdmin.addEventListener('click', async () => {
+        const prodId = document.getElementById('prod-id').value;
+        const prod = state.products.find(p => p.id === prodId);
+        if (!prod) return;
+        if (!confirm(`¿Seguro que deseas eliminar "${prod.nombre}"? También se eliminará su foto en Google Drive.`)) return;
+        state.products = state.products.filter(p => p.id !== prodId);
+        saveState();
+        renderInventoryTable();
+        syncGalleriesFallbackAdmin();
+        document.getElementById('modal-product-entry').style.display = 'none';
+        const res = await syncWithSheets('delete_product', { id: prodId });
+        if (res && res.success) {
+          showToast('☁️ Insumo y fotos eliminados de la nube.', 'success');
+        } else {
+          showToast('🗑️ Insumo eliminado localmente.', 'info');
+        }
+      });
+    }
+
+    // Subida de foto principal con encuadrador 1080×1080 hacia Google Drive
+    const prodFileAdmin = document.getElementById('prod-file-upload-admin');
+    if (prodFileAdmin) {
+      prodFileAdmin.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const imgInput = document.getElementById('prod-image-url');
+        const imgPrev = document.getElementById('prod-image-preview');
+        const statusEl = document.getElementById('prod-upload-status');
+        const oldUrl = imgInput ? imgInput.value.trim() : '';
+        const prodId = document.getElementById('prod-id') ? document.getElementById('prod-id').value : '';
+        openPhotoCropperAdmin(file, async (dataUrl) => {
+          if (statusEl) statusEl.textContent = '☁️ Subiendo 1080×1080 a Drive...';
+          if (imgPrev) imgPrev.src = dataUrl;
+          const res = await syncWithSheets('upload_photo', {
+            base64: dataUrl,
+            fileName: file.name || 'insumo.jpg',
+            subfolder: 'productos',
+            oldUrl: oldUrl,
+            productId: prodId
+          }, true);
+          if (res && res.success && res.data && res.data.url) {
+            if (imgInput) imgInput.value = res.data.url;
+            if (imgPrev) imgPrev.src = res.data.url;
+            if (statusEl) statusEl.textContent = '✅ Foto 1080×1080 guardada en Drive';
+            showToast('☁️ Foto 1080×1080 subida a Drive. Presiona "Guardar Insumo".', 'success');
+          } else {
+            if (imgInput) imgInput.value = dataUrl;
+            if (statusEl) statusEl.textContent = '⚠️ Solo local';
+            showToast('⚠️ Actualiza Code.gs en Apps Script para activar subida a Drive.', 'info');
+          }
+        });
+        prodFileAdmin.value = '';
+      });
+    }
+
+    // Subida de fotos adicionales a la galería (1080×1080)
+    const adminGalInput = document.getElementById('admin-gallery-upload-input');
+    if (adminGalInput) {
+      adminGalInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const prodId = document.getElementById('prod-id') ? document.getElementById('prod-id').value : '';
+        openPhotoCropperAdmin(file, async (dataUrl) => {
+          showToast('☁️ Subiendo foto adicional 1080×1080 a Drive...', 'info');
+          const res = await syncWithSheets('upload_photo', {
+            base64: dataUrl,
+            fileName: `gal_${file.name || 'foto.jpg'}`,
+            subfolder: 'productos',
+            oldUrl: '',
+            productId: prodId
+          }, true);
+          const finalUrl = (res && res.success && res.data && res.data.url) ? res.data.url : dataUrl;
+          adminGalleryUrls.push(finalUrl);
+          renderAdminGallery();
+          showToast(
+            (res && res.success) ? '☁️ Foto añadida a la galería. Presiona "Guardar Insumo".' : '💾 Foto añadida localmente.',
+            (res && res.success) ? 'success' : 'info'
+          );
+        });
+        adminGalInput.value = '';
+      });
+    }
+
+    // =========================================================================
+    // GESTOR SEGURO DE RUBROS / CATEGORÍAS (SINCRONIZADO EN LA NUBE)
+    // =========================================================================
+    const catModal = document.getElementById('modal-manage-categories');
+    const catListEl = document.getElementById('cat-manager-list');
+    const catForm = document.getElementById('form-add-category');
+    const catInput = document.getElementById('input-new-category-name');
+    const baseKeys = new Set(DEFAULT_CATEGORIES_ADMIN.map(normalizeCategoryKeyAdmin));
+
+    function renderCategoriesManager() {
+      if (!catListEl) return;
+      const allCats = getAllCategoriesAdmin();
+      catListEl.innerHTML = allCats.map(cat => {
+        const isBase = baseKeys.has(normalizeCategoryKeyAdmin(cat));
+        const usedCount = (state.products || []).filter(p => normalizeCategoryKeyAdmin(p.categoria) === normalizeCategoryKeyAdmin(cat)).length;
+        const canDelete = !isBase && usedCount === 0;
+        const safeCat = escapeHtmlAdmin(cat);
+        return `
+          <div class="cat-manager-row">
+            <div class="cat-manager-info">
+              <span class="cat-manager-name">${safeCat}</span>
+              <span class="cat-badge-type ${isBase ? 'base' : 'custom'}">${isBase ? 'Base' : 'Personalizado'}</span>
+              <span class="cat-manager-count">${usedCount} ${usedCount === 1 ? 'insumo' : 'insumos'}</span>
+            </div>
+            ${canDelete
+              ? `<button type="button" class="btn-secondary" data-del-cat="${safeCat}" style="padding:4px 10px; font-size:0.74rem; color:#dc2626; border-color:rgba(220,38,38,0.3);">🗑️ Quitar</button>`
+              : `<span style="font-size:0.72rem; color:var(--text-muted); font-weight:600;">${isBase ? '🔒 Base' : '🔒 En uso'}</span>`
+            }
+          </div>
+        `;
+      }).join('');
+
+      catListEl.querySelectorAll('[data-del-cat]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const targetCat = btn.dataset.delCat;
+          if (!targetCat) return;
+          const usedCount = (state.products || []).filter(p => normalizeCategoryKeyAdmin(p.categoria) === normalizeCategoryKeyAdmin(targetCat)).length;
+          if (usedCount > 0) {
+            showToast(`No se puede eliminar "${targetCat}" porque tiene ${usedCount} insumo(s) asignados.`, 'error');
+            return;
+          }
+          if (!confirm(`¿Quitar el rubro personalizado "${targetCat}"?`)) return;
+          const kDel = normalizeCategoryKeyAdmin(targetCat);
+          state.config.customCategories = (state.config.customCategories || []).filter(c => normalizeCategoryKeyAdmin(c) !== kDel);
+          saveState();
+          populateAdminCategorySelect();
+          renderCategoriesManager();
+          await syncWithSheets('update_config', {
+            key: 'CUSTOM_CATEGORIES_JSON',
+            value: JSON.stringify(state.config.customCategories)
+          }, true);
+          showToast(`🗑️ Rubro "${targetCat}" eliminado y sincronizado.`, 'success');
+        });
+      });
+    }
+
+    async function addCustomCategorySafe(rawName) {
+      const clean = sanitizeCategoryNameAdmin(rawName);
+      if (clean.length < 2) {
+        showToast('Escribe un nombre de rubro válido (mínimo 2 letras).', 'error');
+        return null;
+      }
+      const existingAll = getAllCategoriesAdmin();
+      const normNew = normalizeCategoryKeyAdmin(clean);
+      if (existingAll.some(c => normalizeCategoryKeyAdmin(c) === normNew)) {
+        showToast(`El rubro "${clean}" ya existe en tu catálogo.`, 'info');
+        return null;
+      }
+      const currentCustom = Array.isArray(state.config.customCategories) ? state.config.customCategories.slice() : [];
+      if (currentCustom.length >= 30) {
+        showToast('Se alcanzó el límite seguro de 30 rubros personalizados.', 'error');
+        return null;
+      }
+      currentCustom.push(clean);
+      state.config.customCategories = currentCustom;
+      saveState();
+      populateAdminCategorySelect(clean);
+      renderCategoriesManager();
+      const res = await syncWithSheets('update_config', {
+        key: 'CUSTOM_CATEGORIES_JSON',
+        value: JSON.stringify(currentCustom)
+      }, true);
+      showToast(
+        (res && res.success)
+          ? `☁️ Rubro "${clean}" guardado en la nube y listo para usar.`
+          : `🏷️ Rubro "${clean}" agregado localmente.`,
+        'success'
+      );
+      return clean;
+    }
+
+    function openCategoriesManagerModal() {
+      renderCategoriesManager();
+      if (catInput) catInput.value = '';
+      if (catModal) catModal.style.display = 'flex';
+      setTimeout(() => { if (catInput) catInput.focus(); }, 60);
+    }
+
+    const btnManageCats = document.getElementById('btn-manage-categories');
+    const btnOpenCatsCfg = document.getElementById('btn-open-categories-from-cfg');
+    if (btnManageCats) btnManageCats.addEventListener('click', openCategoriesManagerModal);
+    if (btnOpenCatsCfg) btnOpenCatsCfg.addEventListener('click', openCategoriesManagerModal);
+
+    if (catForm) {
+      catForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!catInput) return;
+        const submitBtn = document.getElementById('btn-submit-new-category');
+        if (submitBtn) submitBtn.disabled = true;
+        const added = await addCustomCategorySafe(catInput.value);
+        if (submitBtn) submitBtn.disabled = false;
+        if (added) catInput.value = '';
+      });
+    }
+
+    const btnInlineAddCat = document.getElementById('btn-inline-add-category');
+    if (btnInlineAddCat) {
+      btnInlineAddCat.addEventListener('click', async () => {
+        const typed = prompt('🏷️ Nombre del nuevo rubro / categoría (ej: Maquillaje, Skincare):');
+        if (!typed) return;
+        const added = await addCustomCategorySafe(typed);
+        if (added) {
+          const catSelEl = document.getElementById('prod-category');
+          if (catSelEl) {
+            catSelEl.value = added;
+            const prodId = document.getElementById('prod-id') ? document.getElementById('prod-id').value : '';
+            if (!prodId) {
+              const skuInput = document.getElementById('prod-sku');
+              if (skuInput) skuInput.value = generateUniqueProductSKU(added, state.products);
+            }
+          }
+        }
+      });
+    }
+
+    // =========================================================================
+    // COMPARTIR ENLACE PÚBLICO DE LA TIENDA (SIEMPRE LA URL DE LA TIENDA PÚBLICA)
+    // =========================================================================
+    function getCleanPublicStoreUrl() {
+      return PUBLIC_STORE_URL;
+    }
+
+    const shareModal = document.getElementById('modal-share-store');
+    const shareUrlInput = document.getElementById('share-store-url-input');
+    const btnShareTop = document.getElementById('btn-share-store-top');
+    const btnShareCfg = document.getElementById('btn-share-store-from-cfg');
+    const btnShareCopyInline = document.getElementById('btn-share-copy-inline');
+    const btnShareNative = document.getElementById('btn-share-native');
+    const btnShareWa = document.getElementById('btn-share-whatsapp');
+
+    function openShareStoreModal() {
+      const publicUrl = getCleanPublicStoreUrl();
+      if (shareUrlInput) shareUrlInput.value = publicUrl;
+      if (shareModal) shareModal.style.display = 'flex';
+    }
+
+    async function copyPublicStoreLink() {
+      const publicUrl = getCleanPublicStoreUrl();
+      try {
+        await navigator.clipboard.writeText(publicUrl);
+        showToast('📋 Enlace público de la tienda copiado. ¡Listo para pegar!', 'success');
+      } catch (e) {
+        if (shareUrlInput) {
+          shareUrlInput.select();
+          document.execCommand('copy');
+          showToast('📋 Enlace público copiado.', 'success');
+        }
+      }
+    }
+
+    if (btnShareTop) btnShareTop.addEventListener('click', openShareStoreModal);
+    if (btnShareCfg) btnShareCfg.addEventListener('click', openShareStoreModal);
+    if (btnShareCopyInline) btnShareCopyInline.addEventListener('click', copyPublicStoreLink);
+
+    if (btnShareNative) {
+      btnShareNative.addEventListener('click', async () => {
+        const publicUrl = getCleanPublicStoreUrl();
+        const inviteText = '✨🌸 ¡Conoce el catálogo oficial de Tiendas Yolo®! Insumos para uñas, cejas, pestañas y belleza con precios actualizados al día:';
+        if (navigator.share) {
+          try {
+            await navigator.share({
+              title: 'Tiendas Yolo® | Catálogo Oficial',
+              text: inviteText,
+              url: publicUrl
+            });
+            return;
+          } catch (e) {
+            if (e && e.name === 'AbortError') return;
+          }
+        }
+        await copyPublicStoreLink();
+      });
+    }
+
+    if (btnShareWa) {
+      btnShareWa.addEventListener('click', () => {
+        const publicUrl = getCleanPublicStoreUrl();
+        const msg = `✨🌸 ¡Hola! Te invito a ver el catálogo oficial de *Tiendas Yolo®* con todos nuestros insumos y precios actualizados:\n${publicUrl}`;
+        window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+      });
+    }
+
+    // Enlace seguro hacia Modo Edición Web (compatible con app instalada Administrador en Android/iPhone)
+    const btnOpenLiveEditor = document.getElementById('btn-open-live-editor');
+    if (btnOpenLiveEditor) {
+      btnOpenLiveEditor.addEventListener('click', () => {
+        if (sessionStorage.getItem(PIN_SESSION_KEY) === 'true') {
+          try {
+            const currentAdminUrl = window.location.href.split('?')[0].split('#')[0];
+            localStorage.setItem('TY_ADMIN_EDIT_HANDOFF', JSON.stringify({
+              active: true,
+              user: sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'iyasely',
+              adminUrl: currentAdminUrl,
+              exp: Date.now() + 2 * 60 * 60 * 1000
+            }));
+          } catch (e) {}
+        }
+      });
+    }
+
+    // Instalación independiente como App / Ícono "Administrador" en Android & iPhone
+    let deferredAdminPwaPrompt = null;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredAdminPwaPrompt = e;
+    });
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw-admin.js').catch(() => {});
+    }
+    const btnInstallAdminPwa = document.getElementById('btn-install-admin-pwa');
+    if (btnInstallAdminPwa) {
+      btnInstallAdminPwa.addEventListener('click', async () => {
+        if (deferredAdminPwaPrompt) {
+          deferredAdminPwaPrompt.prompt();
+          try { await deferredAdminPwaPrompt.userChoice; } catch (e) {}
+          deferredAdminPwaPrompt = null;
+          return;
+        }
+        const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+        if (isIOS) {
+          alert('📲 Cómo instalar la App "Administrador" en tu iPhone:\n\n1. Toca el botón Compartir (⎋) en Safari.\n2. Elige "Agregar a pantalla de inicio".\n3. Verifica que diga "Administrador" y toca Agregar.');
+        } else {
+          alert('📲 Cómo instalar la App "Administrador" en tu Android:\n\n1. Toca los 3 puntos (⋮) arriba a la derecha en Chrome.\n2. Toca "Añadir a pantalla de inicio" → "Instalar aplicación".\n3. Se instalará como una app aparte llamada "Administrador" en pantalla completa.');
+        }
+      });
+    }
+
+    // Regenerar SKU automático al cambiar categoría si es nuevo producto
+    const catSelect = document.getElementById('prod-category');
+    if (catSelect) {
+      catSelect.addEventListener('change', () => {
+        const prodId = document.getElementById('prod-id').value;
+        if (!prodId) {
+          const skuInput = document.getElementById('prod-sku');
+          if (skuInput) skuInput.value = generateUniqueProductSKU(catSelect.value, state.products);
+        }
+      });
+    }
+
+    // Modal Cliente CRM
+    const btnNewClient = document.getElementById('btn-new-client-crm');
+    if (btnNewClient) {
+      btnNewClient.addEventListener('click', () => {
+        const form = document.getElementById('form-client-entry');
+        if (form) form.reset();
+        document.getElementById('modal-client-entry').style.display = 'flex';
+      });
+    }
+    const formClient = document.getElementById('form-client-entry');
+    if (formClient) formClient.addEventListener('submit', handleSaveClient);
+
+    function populateFinanceClientSelect() {
+      const sel = document.getElementById('fin-client-select');
+      if (!sel) return;
+      sel.innerHTML = '<option value="">-- Venta General / Mostrador (Sin adjudicar) --</option>';
+      (state.clients || []).forEach(c => {
+        const opt = document.createElement('option');
+        opt.value = c.id || c.telefono;
+        const salon = c.salonNegocio && c.salonNegocio !== 'Particular' ? ` [${c.salonNegocio}]` : '';
+        opt.textContent = `${c.nombre || 'Clienta'} (${c.telefono || 'Sin tlf'})${salon} - ${c.zonaMaracaibo || 'Maracaibo'}`;
+        sel.appendChild(opt);
+      });
+      const formBox = document.getElementById('fin-quick-client-form');
+      if (formBox) formBox.style.display = 'none';
+      const qName = document.getElementById('fin-quick-name');
+      if (qName) qName.value = '';
+      const qPhone = document.getElementById('fin-quick-phone');
+      if (qPhone) qPhone.value = '';
+      const qSalon = document.getElementById('fin-quick-salon');
+      if (qSalon) qSalon.value = '';
+      const qZone = document.getElementById('fin-quick-zone');
+      if (qZone) qZone.value = '';
+    }
+
+    // Finanzas Modal
+    function openFinanceEntryModal() {
+      const form = document.getElementById('form-finance-entry');
+      if (form) form.reset();
+      const finDate = document.getElementById('fin-date');
+      if (finDate) finDate.value = getLocalDateISO();
+      populateFinanceClientSelect();
+      const clientSec = document.getElementById('fin-client-section');
+      if (clientSec) clientSec.style.display = 'block';
+      document.getElementById('modal-finance-entry').style.display = 'flex';
+    }
+
+    const btnNewFin = document.getElementById('btn-new-finance-entry');
+    if (btnNewFin) btnNewFin.addEventListener('click', openFinanceEntryModal);
+
+    const btnDashNewMov = document.getElementById('btn-dash-new-movement');
+    if (btnDashNewMov) btnDashNewMov.addEventListener('click', openFinanceEntryModal);
+
+    const btnDashQuickMov = document.getElementById('btn-dash-quick-movement');
+    if (btnDashQuickMov) btnDashQuickMov.addEventListener('click', openFinanceEntryModal);
+
+    const btnToggleQuick = document.getElementById('btn-toggle-quick-client');
+    if (btnToggleQuick) {
+      btnToggleQuick.addEventListener('click', () => {
+        const formBox = document.getElementById('fin-quick-client-form');
+        if (formBox) {
+          formBox.style.display = formBox.style.display === 'none' ? 'block' : 'none';
+        }
+      });
+    }
+
+    const finTypeSel = document.getElementById('fin-type');
+    if (finTypeSel) {
+      finTypeSel.addEventListener('change', (e) => {
+        const clientSec = document.getElementById('fin-client-section');
+        if (clientSec) {
+          clientSec.style.display = e.target.value === 'Ingreso' ? 'block' : 'none';
+        }
+      });
+    }
+
+    const formFin = document.getElementById('form-finance-entry');
+    if (formFin) formFin.addEventListener('submit', handleSaveFinance);
+
+    const finAmountUsdInput = document.getElementById('fin-amount-usd');
+    if (finAmountUsdInput) {
+      finAmountUsdInput.addEventListener('input', (e) => {
+        const val = Number(e.target.value) || 0;
+        const rate = Number(state.config.rateBCV || 887.30);
+        const finAmountBs = document.getElementById('fin-amount-bs');
+        if (finAmountBs) finAmountBs.value = (val * rate).toFixed(2);
+      });
+    }
+
+    // Búsquedas
+    const finSearch = document.getElementById('finances-search-input');
+    if (finSearch) finSearch.addEventListener('input', (e) => renderFinancesTable(e.target.value));
+
+    const invSearch = document.getElementById('inv-search-input');
+    if (invSearch) invSearch.addEventListener('input', (e) => renderInventoryTable(e.target.value));
+
+    const clientSearch = document.getElementById('clients-search-input');
+    if (clientSearch) clientSearch.addEventListener('input', (e) => renderClientsGrid(e.target.value));
+
+    const quoteSearch = document.getElementById('quotes-search-input');
+    if (quoteSearch) quoteSearch.addEventListener('input', (e) => renderAdminQuotes(e.target.value));
+
+    // Impresión Cotizaciones
+    const btnPrintQuote = document.getElementById('btn-print-quote');
+    if (btnPrintQuote) btnPrintQuote.addEventListener('click', () => window.print());
+
+    const btnQuoteSendWa = document.getElementById('btn-quote-send-wa');
+    if (btnQuoteSendWa) {
+      btnQuoteSendWa.addEventListener('click', () => {
+        const qId = document.getElementById('print-quote-id').textContent;
+        const cName = document.getElementById('print-client-name').textContent;
+        const tUSD = document.getElementById('print-quote-grand-usd').textContent;
+        const text = encodeURIComponent(`✨ *TIENDAS YOLO® — COTIZACIÓN FORMAL*\n📄 *ID:* ${qId}\n👤 *Cliente:* ${cName}\n💎 *TOTAL:* ${tUSD}\n_Validez: 7 días continuos. Delivery en Maracaibo según dirección de entrega._`);
+        window.open(`https://wa.me/?text=${text}`, '_blank');
+      });
+    }
+
+    // Impresión y WhatsApp Reporte Z (Exclusivo Ticket Limpio)
+    const btnPrintZ = document.getElementById('btn-print-report-z');
+    if (btnPrintZ) {
+      btnPrintZ.addEventListener('click', () => {
+        document.body.classList.add('printing-report-z-only');
+        window.print();
+        window.addEventListener('afterprint', () => {
+          document.body.classList.remove('printing-report-z-only');
+        }, { once: true });
+        setTimeout(() => {
+          document.body.classList.remove('printing-report-z-only');
+        }, 2000);
+      });
+    }
+
+    const btnSendZWa = document.getElementById('btn-send-report-z-wa');
+    if (btnSendZWa) {
+      btnSendZWa.addEventListener('click', () => {
+        const rzDate = document.getElementById('rz-date').textContent;
+        const rzCash = document.getElementById('rz-cash-usd').textContent;
+        const rzPmBs = document.getElementById('rz-pm-bs').textContent;
+        const rzPmUsd = document.getElementById('rz-pm-usd').textContent;
+        const rzBinance = document.getElementById('rz-binance-usd') ? document.getElementById('rz-binance-usd').textContent : '$0.00';
+        const rzZelle = document.getElementById('rz-zelle-usd') ? document.getElementById('rz-zelle-usd').textContent : '$0.00';
+        const rzSales = document.getElementById('rz-total-sales').textContent;
+        const rzExp = document.getElementById('rz-total-expenses').textContent;
+        const rzNet = document.getElementById('rz-net-balance').textContent;
+
+        const text = encodeURIComponent(
+          `🧾 *TIENDAS YOLO® — CIERRE DE CAJA (REPORTE Z)*\n` +
+          `📅 *Fecha:* ${rzDate}\n\n` +
+          `💵 *Efectivo $:* ${rzCash}\n` +
+          `📲 *Pago Móvil Bs:* ${rzPmBs} (${rzPmUsd})\n` +
+          `🟡 *Binance Pay ($):* ${rzBinance}\n` +
+          `🏦 *Zelle ($):* ${rzZelle}\n\n` +
+          `📈 *Total Ventas:* ${rzSales}\n` +
+          `📤 *Total Gastos:* ${rzExp}\n` +
+          `💰 *Saldo Neto:* ${rzNet}\n\n` +
+          `_Cierre verificado conforme · Tiendas Yolo Maracaibo_ ✨`
+        );
+        window.open(`https://wa.me/?text=${text}`, '_blank');
+      });
+    }
+
+    // Config Sheets
+    const btnSaveSheets = document.getElementById('btn-save-sheets-config');
+    if (btnSaveSheets) {
+      btnSaveSheets.addEventListener('click', () => {
+        const url = document.getElementById('cfg-sheets-api-url').value.trim();
+        state.config.sheetsApiUrl = url || DEFAULT_SHEETS_URL;
+        saveState();
+        updateCloudIndicator();
+        showToast("URL de Google Sheets guardada permanentemente.", "success");
+      });
+    }
+
+    const btnTestSheets = document.getElementById('btn-test-sheets-connection');
+    if (btnTestSheets) {
+      btnTestSheets.addEventListener('click', async () => {
+        const res = await syncWithSheets('ping');
+        const box = document.getElementById('cloud-sync-logs');
+        if (box) {
+          if (res.success && res.data) {
+            const driveMsg = res.data.driveReady
+              ? ` · 📁 Google Drive Fotos: <a href="${res.data.photosFolderUrl}" target="_blank" style="color:var(--ty-primary-dark); font-weight:700;">Carpeta Activa</a>`
+              : ' · ⚠️ Falta actualizar Code.gs v2 para fotos en Google Drive';
+            box.innerHTML = `🟢 <strong>Conexión exitosa (v${res.data.storageVersion || 1}):</strong> Backend de Tiendas Yolo respondió OK a las ${new Date().toLocaleTimeString()}${driveMsg}.`;
+          } else {
+            box.innerHTML = `⚠️ <strong>Respuesta:</strong> ${res.error || res.message || 'Verificada'}`;
+          }
+        }
+      });
+    }
+
+    const btnForceSync = document.getElementById('btn-force-cloud-sync');
+    if (btnForceSync) {
+      btnForceSync.addEventListener('click', async () => {
+        const ok = await syncCatalogFromCloudAdmin(false);
+        if (!ok) {
+          showToast("⚠️ No se pudo conectar con Google Sheets en este momento.", "error");
+        }
+      });
+    }
+
+    const btnPushInvCloud = document.getElementById('btn-push-inventory-cloud');
+    if (btnPushInvCloud) {
+      btnPushInvCloud.addEventListener('click', async () => {
+        if (!state.products || state.products.length === 0) {
+          showToast("No hay productos locales para subir.", "info");
+          return;
+        }
+        if (!confirm(`¿Subir los ${state.products.length} productos locales a Google Sheets (reemplazando la hoja Inventario actual)?`)) return;
+        const res = await syncWithSheets('bulk_sync_inventory', { products: state.products });
+        if (res && res.success && res.data) {
+          if (Array.isArray(res.data.inventario)) {
+            state.products = res.data.inventario;
+            saveState();
+            renderInventoryTable();
+          }
+          showToast(`☁️ ¡${res.data.count || state.products.length} insumos respaldados en Google Sheets + Drive!`, "success");
+        } else {
+          showToast("⚠️ Actualiza primero Code.gs v2 en Apps Script para habilitar el respaldo masivo.", "error");
+        }
+      });
+    }
+
+    const btnSaveComm = document.getElementById('btn-save-commercial-config');
+    if (btnSaveComm) {
+      btnSaveComm.addEventListener('click', () => {
+        const newRate = Number(document.getElementById('cfg-rate-bcv').value);
+        if (newRate > 0) {
+          state.config.rateBCV = newRate;
+          state.config.isManualRate = true;
+          const topRateEl = document.getElementById('topbar-bcv-rate');
+          if (topRateEl) topRateEl.textContent = `Bs. ${newRate.toFixed(2)}`;
+        }
+        state.config.whatsappNumber = document.getElementById('cfg-whatsapp').value.trim();
+        state.config.deliveryPerKm = 0.50;
+        state.config.cashDiscountPercent = 0;
+        const heroBgImg = document.getElementById('cfg-hero-bg-img') ? document.getElementById('cfg-hero-bg-img').value.trim() : 'hero-banner-shelf.jpg';
+        state.config.heroBgImage = heroBgImg || 'hero-banner-shelf.jpg';
+        const heroOpacityVal = document.getElementById('cfg-hero-bg-opacity') ? parseInt(document.getElementById('cfg-hero-bg-opacity').value, 10) : 35;
+        state.config.heroBgOpacity = !isNaN(heroOpacityVal) ? heroOpacityVal : 35;
+        saveState();
+        renderAdminDashboard();
+        renderAllAdminModules();
+        syncWithSheets('update_config', { key: 'rateBCV', value: state.config.rateBCV }, true);
+        syncWithSheets('update_config', { key: 'whatsappNumber', value: state.config.whatsappNumber }, true);
+        syncWithSheets('update_config', { key: 'cashDiscountPercent', value: state.config.cashDiscountPercent }, true);
+        showToast("💾 Parámetros y banner actualizados con éxito.", "success");
+      });
+    }
+
+    // Mostrar / Ocultar inputs de PINs individuales
+    const toggleShowPins = document.getElementById('cfg-toggle-show-pins');
+    if (toggleShowPins) {
+      toggleShowPins.addEventListener('change', () => {
+        const t = toggleShowPins.checked ? 'text' : 'password';
+        ['cfg-pin-iyasely', 'cfg-pin-carlos', 'cfg-pin-moises'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.type = t;
+        });
+      });
+    }
+
+    // Guardar PINs individuales cifrados (SHA-256) en Google Sheets
+    const btnSavePins = document.getElementById('btn-save-user-pins');
+    if (btnSavePins) {
+      btnSavePins.addEventListener('click', async () => {
+        const mapInputs = [
+          { uid: 'iyasely', label: 'Iyasely', el: document.getElementById('cfg-pin-iyasely') },
+          { uid: 'carlos', label: 'Carlos', el: document.getElementById('cfg-pin-carlos') },
+          { uid: 'moises', label: 'Moisés', el: document.getElementById('cfg-pin-moises') }
+        ];
+        const nextHashes = Object.assign({}, (state.config && state.config.userPinHashes) || {});
+        const updatedNames = [];
+
+        for (const item of mapInputs) {
+          const val = item.el ? item.el.value.trim() : '';
+          if (!val) continue;
+          if (val.length < 4) {
+            showToast(`El PIN de ${item.label} debe tener al menos 4 caracteres.`, 'error');
+            if (item.el) item.el.focus();
+            return;
+          }
+          nextHashes[item.uid] = hashUserPinAdmin(item.uid, val);
+          updatedNames.push(item.label);
+        }
+
+        if (updatedNames.length === 0) {
+          showToast('Escribe al menos un nuevo PIN antes de guardar.', 'info');
+          return;
+        }
+
+        const prevText = btnSavePins.textContent;
+        btnSavePins.disabled = true;
+        btnSavePins.textContent = '☁️ Guardando PINs...';
+
+        state.config.userPinHashes = nextHashes;
+        delete state.config.adminPin;
+        saveState();
+
+        const res = await syncWithSheets('update_config', {
+          key: 'USER_PIN_HASHES_JSON',
+          value: JSON.stringify(nextHashes)
+        }, true);
+
+        btnSavePins.disabled = false;
+        btnSavePins.textContent = prevText;
+
+        mapInputs.forEach(item => { if (item.el) item.el.value = ''; });
+        loadSettingsInputs();
+
+        if (res && res.success) {
+          showToast(`🔐 PIN actualizado en la nube para: ${updatedNames.join(', ')}. La clave anterior quedó desactivada.`, 'success');
+        } else {
+          showToast(`🔐 PIN actualizado localmente para: ${updatedNames.join(', ')}. Verifica conexión a Sheets.`, 'info');
+        }
+      });
+    }
+
+    // Guardar Reglas del Club Manicurista VIP (Dueños)
+    const btnSaveVip = document.getElementById('btn-save-vip-config');
+    if (btnSaveVip) {
+      btnSaveVip.addEventListener('click', () => {
+        const vipActive = document.getElementById('cfg-vip-active').value === 'true';
+        const vipMinOrders = parseInt(document.getElementById('cfg-vip-min-orders').value, 10) || 5;
+        const vipDiscountPercent = parseFloat(document.getElementById('cfg-vip-discount-percent').value) || 10;
+
+        state.config.vipClubActive = vipActive;
+        state.config.vipMinOrders = vipMinOrders;
+        state.config.vipDiscountPercent = vipDiscountPercent;
+        saveState();
+        showToast("👑 Reglas del Club Manicurista VIP guardadas con éxito.", "success");
+      });
+    }
+
+    // Controladores del Visor de Comprobante de Pago
+    const closeVoucherBtn = document.getElementById('btn-close-voucher-viewer');
+    const closeVoucherModalBtn = document.getElementById('btn-close-voucher-modal');
+    const voucherModal = document.getElementById('modal-voucher-viewer');
+    if (closeVoucherBtn && voucherModal) {
+      closeVoucherBtn.addEventListener('click', () => { voucherModal.style.display = 'none'; });
+    }
+    if (closeVoucherModalBtn && voucherModal) {
+      closeVoucherModalBtn.addEventListener('click', () => { voucherModal.style.display = 'none'; });
+    }
+    if (voucherModal) {
+      voucherModal.addEventListener('click', (e) => {
+        if (e.target === voucherModal) voucherModal.style.display = 'none';
+      });
+    }
+
+    // Exportaciones CSV
+    const btnExpOrders = document.getElementById('btn-export-orders-csv');
+    if (btnExpOrders) {
+      btnExpOrders.addEventListener('click', () => {
+        const rows = [["ID", "Fecha", "Cliente", "Telefono", "Tipo Entrega", "Metodo Pago", "Total USD", "Total Bs", "Estado"]].concat(
+          state.orders.map(o => [o.id, o.fecha, o.cliente, o.telefono, o.tipoEntrega, o.metodoPago, o.totalUSD, o.totalBs, o.estado])
+        );
+        exportToCSV("Tiendas_Yolo_Pedidos.csv", rows);
+      });
+    }
+
+    const btnExpFin = document.getElementById('btn-export-finances-csv');
+    if (btnExpFin) {
+      btnExpFin.addEventListener('click', () => {
+        const rows = [["ID", "Fecha", "Tipo", "Categoria", "Descripcion", "Cuenta", "Monto USD", "Monto Bs"]].concat(
+          state.finances.map(f => [f.id, f.fecha, f.tipo, f.categoria, f.descripcion, f.cuentaMetodo, f.montoUSD, f.montoBs])
+        );
+        exportToCSV("Tiendas_Yolo_Finanzas.csv", rows);
+      });
+    }
+
+    const btnExpInv = document.getElementById('btn-export-inventory-csv');
+    if (btnExpInv) {
+      btnExpInv.addEventListener('click', () => {
+        const rows = [["ID", "SKU", "Nombre", "Categoria", "Precio USD", "Costo USD", "Stock Actual"]].concat(
+          state.products.map(p => [p.id, p.sku, p.nombre, p.categoria, p.precioUSD, p.costoUSD, p.stockActual])
+        );
+        exportToCSV("Tiendas_Yolo_Inventario.csv", rows);
+      });
+    }
+
+    // Backup JSON
+    const btnDlBackup = document.getElementById('btn-download-backup-json');
+    if (btnDlBackup) {
+      btnDlBackup.addEventListener('click', () => {
+        const jsonStr = "data:text/json;charset=utf-8," + encodeURIComponent(localStorage.getItem(STORAGE_KEY) || "{}");
+        const a = document.createElement('a');
+        a.href = jsonStr;
+        a.download = `Tiendas_Yolo_Backup_${new Date().toISOString().split('T')[0]}.json`;
+        a.click();
+      });
+    }
+
+    const inputRestore = document.getElementById('input-restore-backup-json');
+    if (inputRestore) {
+      inputRestore.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (file) {
+          const reader = new FileReader();
+          reader.onload = function(evt) {
+            try {
+              const parsed = JSON.parse(evt.target.result);
+              if (parsed.products) {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+                loadState();
+                renderAllAdminModules();
+                showToast("Copia de seguridad restaurada exitosamente.", "success");
+              }
+            } catch (err) {
+              showToast("Error al procesar archivo JSON.", "error");
+            }
+          };
+          reader.readAsText(file);
+        }
+      });
+    }
+
+    // Botón nueva cotización en modal
+    // =========================================================================
+    // CREADOR INTERACTIVO DE COTIZACIONES PRO & SIMULADOR DE MÁRGENES
+    // =========================================================================
+    let currentQuoteItems = [];
+
+    function recalculateQuoteBuilderTotals() {
+      const discountPct = Number(document.getElementById('qb-discount-pct') ? document.getElementById('qb-discount-pct').value : 0) || 0;
+      const rate = Number(state.config.rateBCV || 887.30);
+
+      const totalSelling = currentQuoteItems.reduce((sum, item) => sum + (item.precio * item.qty), 0);
+      const totalCost = currentQuoteItems.reduce((sum, item) => sum + (item.costo * item.qty), 0);
+      const discountAmount = totalSelling * (discountPct / 100);
+      const finalSellingUSD = Math.max(0, totalSelling - discountAmount);
+      const netProfitUSD = finalSellingUSD - totalCost;
+      const marginPct = finalSellingUSD > 0 ? ((netProfitUSD / finalSellingUSD) * 100).toFixed(1) : 0;
+
+      const elTotalUSD = document.getElementById('qb-total-usd');
+      if (elTotalUSD) elTotalUSD.textContent = `$${finalSellingUSD.toFixed(2)}`;
+      const elTotalBs = document.getElementById('qb-total-bs');
+      if (elTotalBs) elTotalBs.textContent = `Bs. ${(finalSellingUSD * rate).toLocaleString('es-VE', {minimumFractionDigits: 2})}`;
+      const elCostUSD = document.getElementById('qb-cost-usd');
+      if (elCostUSD) elCostUSD.textContent = `$${totalCost.toFixed(2)}`;
+      const elProfitUSD = document.getElementById('qb-profit-usd');
+      if (elProfitUSD) elProfitUSD.textContent = `${netProfitUSD >= 0 ? '+' : ''}$${netProfitUSD.toFixed(2)}`;
+      const elProfitBs = document.getElementById('qb-profit-bs');
+      if (elProfitBs) elProfitBs.textContent = `Bs. ${(netProfitUSD * rate).toLocaleString('es-VE', {minimumFractionDigits: 2})}`;
+      const elMarginPct = document.getElementById('qb-margin-pct');
+      if (elMarginPct) elMarginPct.textContent = `${marginPct}%`;
+    }
+
+    function renderQuoteBuilderItemsTable() {
+      const tbody = document.getElementById('qb-items-tbody');
+      if (!tbody) return;
+
+      if (currentQuoteItems.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:14px;">No hay insumos añadidos a la cotización aún.</td></tr>`;
+        recalculateQuoteBuilderTotals();
+        return;
+      }
+
+      tbody.innerHTML = currentQuoteItems.map((item, idx) => {
+        const itemSelling = item.precio * item.qty;
+        const itemCost = item.costo * item.qty;
+        const itemProfit = itemSelling - itemCost;
+        return `
+          <tr>
+            <td><strong>${item.nombre}</strong></td>
+            <td>${item.qty}</td>
+            <td>$${item.costo.toFixed(2)}</td>
+            <td>$${item.precio.toFixed(2)}</td>
+            <td><strong>$${itemSelling.toFixed(2)}</strong></td>
+            <td><strong style="color:${itemProfit >= 0 ? '#10b981' : '#ef4444'};">+$${itemProfit.toFixed(2)}</strong></td>
+            <td>
+              <button type="button" class="btn-micro" data-qb-remove="${idx}" style="color:#ef4444; border-color:rgba(239,68,68,0.3);" title="Quitar insumo">✕</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      tbody.querySelectorAll('[data-qb-remove]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.qbRemove);
+          currentQuoteItems.splice(idx, 1);
+          renderQuoteBuilderItemsTable();
+        });
+      });
+
+      recalculateQuoteBuilderTotals();
+    }
+
+    const btnQuoteBuilder = document.getElementById('btn-open-quote-builder');
+    if (btnQuoteBuilder) {
+      btnQuoteBuilder.addEventListener('click', () => {
+        currentQuoteItems = [];
+        const form = document.getElementById('form-create-quote');
+        if (form) form.reset();
+
+        // Populate select with active products (precio BCV redondeado)
+        const selectProd = document.getElementById('qb-select-product');
+        if (selectProd) {
+          selectProd.innerHTML = state.products.map(p => {
+            const pr = computePublicBcvPrice(p.precioUSD);
+            return `<option value="${p.id}" data-name="${escapeHtmlAdmin(p.nombre)}" data-price="${pr.publishedBcv}" data-cost="${p.costoUSD || 0}">${escapeHtmlAdmin(p.nombre)} - $${pr.publishedBcv.toFixed(2)} BCV (Base: $${pr.baseUsd.toFixed(2)} · Costo: $${(p.costoUSD || 0).toFixed(2)})</option>`;
+          }).join('');
+        }
+
+        renderQuoteBuilderItemsTable();
+        const m = document.getElementById('modal-quote-builder');
+        if (m) m.style.display = 'flex';
+      });
+    }
+
+    const btnQbAdd = document.getElementById('btn-qb-add-item');
+    if (btnQbAdd) {
+      btnQbAdd.addEventListener('click', () => {
+        const selectProd = document.getElementById('qb-select-product');
+        const qtyInput = document.getElementById('qb-add-qty');
+        if (!selectProd || !qtyInput) return;
+
+        const selOption = selectProd.selectedOptions[0];
+        if (!selOption) return;
+
+        const pId = selectProd.value;
+        const pName = selOption.dataset.name || selOption.textContent;
+        const pPrice = Number(selOption.dataset.price) || 0;
+        const pCost = Number(selOption.dataset.cost) || 0;
+        const qty = Math.max(1, Number(qtyInput.value) || 1);
+
+        const existing = currentQuoteItems.find(i => i.id === pId);
+        if (existing) {
+          existing.qty += qty;
+        } else {
+          currentQuoteItems.push({
+            id: pId,
+            nombre: pName,
+            precio: pPrice,
+            costo: pCost,
+            qty: qty
+          });
+        }
+
+        qtyInput.value = 1;
+        renderQuoteBuilderItemsTable();
+      });
+    }
+
+    const qbDiscountInput = document.getElementById('qb-discount-pct');
+    if (qbDiscountInput) {
+      qbDiscountInput.addEventListener('input', recalculateQuoteBuilderTotals);
+    }
+
+    const formCreateQuote = document.getElementById('form-create-quote');
+    if (formCreateQuote) {
+      formCreateQuote.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (currentQuoteItems.length === 0) {
+          alert('Por favor agrega al menos un insumo a la cotización.');
+          return;
+        }
+
+        const clientName = document.getElementById('qb-client-name').value.trim();
+        const clientPhone = document.getElementById('qb-client-phone').value.trim();
+        const clientZone = document.getElementById('qb-client-zone').value.trim() || 'Maracaibo';
+        const discountPct = Number(document.getElementById('qb-discount-pct').value || 0);
+
+        const totalSelling = currentQuoteItems.reduce((s, i) => s + (i.precio * i.qty), 0);
+        const totalCost = currentQuoteItems.reduce((s, i) => s + (i.costo * i.qty), 0);
+        const finalTotalUSD = Math.max(0, totalSelling - (totalSelling * (discountPct / 100)));
+        const netProfitUSD = finalTotalUSD - totalCost;
+        const marginPct = finalTotalUSD > 0 ? ((netProfitUSD / finalTotalUSD) * 100).toFixed(1) : 0;
+
+        const quoteObj = {
+          id: generateUniqueRecordId('COT', state.quotes, 4),
+          fecha: new Date().toLocaleDateString('es-VE'),
+          cliente: clientName,
+          telefono: clientPhone,
+          salonAcademia: clientZone,
+          descuentoPct: discountPct,
+          items: currentQuoteItems.map(i => ({
+            nombre: i.nombre,
+            qty: i.qty,
+            precio: i.precio,
+            costo: i.costo,
+            total: i.precio * i.qty
+          })),
+          subtotalUSD: totalSelling,
+          totalUSD: finalTotalUSD,
+          costUSD: totalCost,
+          profitUSD: netProfitUSD,
+          marginPct: marginPct
+        };
+
+        state.quotes.unshift(quoteObj);
+        saveState();
+        renderAdminQuotes();
+
+        document.getElementById('modal-quote-builder').style.display = 'none';
+        showQuoteModal(quoteObj);
+        showToast('✅ Cotización generada con margen calculado.');
+      });
+    }
+
+    // =========================================================================
+    // FILTROS CRM DE MANICURISTAS
+    // =========================================================================
+    document.querySelectorAll('[data-crm-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-crm-filter]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.activeCrmFilter = btn.dataset.crmFilter;
+        renderClientsGrid(document.getElementById('clients-search-input') ? document.getElementById('clients-search-input').value : '');
+      });
+    });
+
+    // =========================================================================
+    // GUARDAR CUENTAS DE PAGO & TEXTOS DE BANNERS
+    // =========================================================================
+    const btnSavePayments = document.getElementById('btn-save-payments-config');
+    if (btnSavePayments) {
+      btnSavePayments.addEventListener('click', () => {
+        const paymentSettings = {
+          pmBank: document.getElementById('cfg-pm-bank') ? document.getElementById('cfg-pm-bank').value.trim() : 'Banesco (0134)',
+          pmId: document.getElementById('cfg-pm-id') ? document.getElementById('cfg-pm-id').value.trim() : 'V-28123456',
+          pmPhone: document.getElementById('cfg-pm-phone') ? document.getElementById('cfg-pm-phone').value.trim() : '0414-6553430',
+          binanceId: document.getElementById('cfg-binance-id') ? document.getElementById('cfg-binance-id').value.trim() : '829140291',
+          binanceEmail: document.getElementById('cfg-binance-email') ? document.getElementById('cfg-binance-email').value.trim() : 'pagos@tiendasyolo.com',
+          zelleEmail: document.getElementById('cfg-zelle-email') ? document.getElementById('cfg-zelle-email').value.trim() : 'tiendasyolove@gmail.com',
+          cashNotes: document.getElementById('cfg-cash-notes') ? document.getElementById('cfg-cash-notes').value.trim() : 'Solo billetes en buen estado.'
+        };
+        localStorage.setItem('ty_payment_settings', JSON.stringify(paymentSettings));
+        state.config.paymentInfo = `${paymentSettings.pmBank} | ${paymentSettings.pmId} | ${paymentSettings.pmPhone} | Binance ID: ${paymentSettings.binanceId}`;
+        saveState();
+        showToast('✅ Cuentas de pago guardadas y sincronizadas.');
+      });
+    }
+
+    const btnSaveBanners = document.getElementById('btn-save-banners-config');
+    if (btnSaveBanners) {
+      btnSaveBanners.addEventListener('click', () => {
+        const bannerSettings = {
+          heroTitle: document.getElementById('cfg-banner-title') ? document.getElementById('cfg-banner-title').value.trim() : '',
+          heroDesc: document.getElementById('cfg-banner-desc') ? document.getElementById('cfg-banner-desc').value.trim() : '',
+          heroQuote: document.getElementById('cfg-banner-quote') ? document.getElementById('cfg-banner-quote').value.trim() : '',
+          topAnnouncement: document.getElementById('cfg-top-announcement') ? document.getElementById('cfg-top-announcement').value.trim() : ''
+        };
+        localStorage.setItem('ty_banner_settings', JSON.stringify(bannerSettings));
+        showToast('✅ Banners y textos de la tienda guardados.');
+      });
+    }
+
+    // =========================================================================
+    // FORZAR ACTUALIZACIÓN EN DISPOSITIVOS (BORRADO DE CACHÉ PWA)
+    // =========================================================================
+    function triggerDeviceForceRefresh() {
+      const newVersion = 'v3.2_' + Date.now();
+      localStorage.setItem('ty_system_version', newVersion);
+
+      if ('caches' in window) {
+        caches.keys().then(keys => Promise.all(keys.map(k => caches.delete(k))));
+      }
+
+      if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ action: 'skipWaiting' });
+        navigator.serviceWorker.controller.postMessage({ action: 'clearCache' });
+      }
+
+      const lblVer = document.getElementById('lbl-system-version-active');
+      if (lblVer) lblVer.textContent = `Versión: ${newVersion.slice(0, 10)} Oficial`;
+
+      showToast('🔄 ¡Caché invalidada! Todos los teléfonos y computadoras descargarán la versión nueva inmediatamente.', 'success');
+    }
+
+    const btnTopbarRefresh = document.getElementById('btn-topbar-force-refresh');
+    if (btnTopbarRefresh) btnTopbarRefresh.addEventListener('click', triggerDeviceForceRefresh);
+
+    const btnGlobalRefresh = document.getElementById('btn-force-cache-clear-global');
+    if (btnGlobalRefresh) btnGlobalRefresh.addEventListener('click', triggerDeviceForceRefresh);
+
+    // Vista previa de imagen al editar insumo
+    const prodImgInput = document.getElementById('prod-image-url');
+    if (prodImgInput) {
+      prodImgInput.addEventListener('input', (e) => {
+        const prev = document.getElementById('prod-image-preview');
+        if (prev) prev.src = e.target.value.trim() || 'logo-yolo.png';
+      });
+    }
+
+    const btnDashSeeAll = document.getElementById('btn-dash-see-all-orders');
+    if (btnDashSeeAll) {
+      btnDashSeeAll.addEventListener('click', () => {
+        const ordersTabBtn = document.querySelector('[data-tab="admin-orders"]');
+        if (ordersTabBtn) ordersTabBtn.click();
+      });
+    }
+
+    const bcvPill = document.getElementById('topbar-bcv-pill');
+    if (bcvPill) {
+      bcvPill.style.cursor = 'pointer';
+      bcvPill.addEventListener('click', () => fetchLiveBcvRateAdmin(true));
+    }
+  }
+
+  // =========================================================================
+  // GESTIÓN DE PERFILES DE ADMINISTRACIÓN MULTI-USUARIO
+  // =========================================================================
+  function initAdminProfileSwitcher() {
+    const badgeEl = document.getElementById('admin-profile-badge');
+    const nameEl = document.getElementById('admin-profile-name');
+    const activeUserId = sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'moises';
+    const activeUser = ADMIN_USERS[activeUserId] || ADMIN_USERS.moises;
+
+    if (nameEl) nameEl.textContent = activeUser.name;
+    if (badgeEl) {
+      badgeEl.title = `Sesión activa: ${activeUser.name} (Toca para cambiar de usuario o bloquear)`;
+      badgeEl.style.cursor = 'pointer';
+      badgeEl.onclick = () => {
+        handleLockSession();
+      };
+    }
+  }
+
+  // =========================================================================
+  // CONSULTA EN TIEMPO REAL TASAS REFERENCIALES (BCV $, BCV € Y BINANCE)
+  // Igual que Rectificadora Renacer: JAMÁS sobrescribe tasaFijaTienda
+  // =========================================================================
+  async function fetchLiveBcvRateAdmin(showFeedback = false) {
+    const topRateEl = document.getElementById('topbar-bcv-rate');
+    const pillEl = document.getElementById('topbar-bcv-pill');
+    if (showFeedback && pillEl) pillEl.style.opacity = '0.6';
+
+    try {
+      const [usdRes, eurRes, parRes] = await Promise.allSettled([
+        fetch("https://ve.dolarapi.com/v1/dolares/oficial", { cache: "no-cache" }),
+        fetch("https://ve.dolarapi.com/v1/euros/oficial", { cache: "no-cache" }),
+        fetch("https://ve.dolarapi.com/v1/dolares/paralelo", { cache: "no-cache" })
+      ]);
+
+      let usdVal = 0;
+      let eurVal = 0;
+      let parVal = 0;
+
+      if (usdRes.status === 'fulfilled' && usdRes.value && usdRes.value.ok) {
+        try {
+          const d = await usdRes.value.json();
+          const avg = Number(d.promedio || d.venta || d.compra || 0);
+          if (avg > 0) usdVal = avg;
+        } catch (e) {}
+      }
+      if (usdVal <= 0) {
+        try {
+          const fb = await fetch("https://open.er-api.com/v6/latest/USD", { cache: "no-cache" });
+          if (fb.ok) {
+            const fd = await fb.json();
+            if (fd && fd.rates && Number(fd.rates.VES) > 0) usdVal = Number(fd.rates.VES);
+          }
+        } catch (e) {}
+      }
+
+      if (eurRes.status === 'fulfilled' && eurRes.value && eurRes.value.ok) {
+        try {
+          const d = await eurRes.value.json();
+          const avg = Number(d.promedio || d.venta || d.compra || 0);
+          if (avg > 0) eurVal = avg;
+        } catch (e) {}
+      }
+      if (eurVal <= 0) {
+        try {
+          const fb = await fetch("https://open.er-api.com/v6/latest/EUR", { cache: "no-cache" });
+          if (fb.ok) {
+            const fd = await fb.json();
+            if (fd && fd.rates && Number(fd.rates.VES) > 0) eurVal = Number(fd.rates.VES);
+          }
+        } catch (e) {}
+      }
+
+      if (parRes.status === 'fulfilled' && parRes.value && parRes.value.ok) {
+        try {
+          const d = await parRes.value.json();
+          const avg = Number(d.promedio || d.venta || d.compra || 0);
+          if (avg > 0) parVal = avg;
+        } catch (e) {}
+      }
+
+      let updatedAny = false;
+      if (usdVal > 0 && !state.config.isManualRate) {
+        state.config.rateBCV = Number(usdVal.toFixed(4));
+        updatedAny = true;
+      }
+      if (eurVal > 0) {
+        state.config.rateBCVEuro = Number(eurVal.toFixed(4));
+        updatedAny = true;
+      }
+      if (parVal > 0) {
+        state.config.rateBinance = Number(parVal.toFixed(4));
+        updatedAny = true;
+      }
+
+      if (updatedAny) {
+        state.config.rateLastUpdated = new Date().toISOString();
+        const now = new Date();
+        state.config.ratesUpdatedLabel = `${formatDateVE(now)} ${now.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' })}`;
+        saveState();
+      }
+
+      const activeBcv = Number(state.config.rateBCV || 939.56);
+      if (topRateEl) topRateEl.textContent = `Bs. ${activeBcv.toFixed(2)}`;
+      const cfgRateInput = document.getElementById('cfg-rate-bcv');
+      if (cfgRateInput) cfgRateInput.value = activeBcv.toFixed(2);
+      if (pillEl) pillEl.style.opacity = '1';
+
+      renderRatesReferenceUI();
+      if (state.adminTab === 'admin-inventory') renderInventoryTable();
+      if (state.adminTab === 'admin-sales') renderSalesModule();
+      if (state.adminTab === 'admin-finances') renderFinancesTable();
+      if (state.adminTab === 'admin-orders') renderAdminOrders();
+      if (state.adminTab === 'admin-quotes') renderAdminQuotes();
+
+      if (showFeedback) {
+        const ctx = getPricingContext();
+        const fixedNote = (ctx.mode === 'manual' && ctx.fixedRate > 0)
+          ? ` · Tu tasa fija sigue intacta (${formatBsVE(ctx.fixedRate)})`
+          : '';
+        showToast(`Referencias: BCV $ ${activeBcv.toFixed(2)} | BCV € ${Number(state.config.rateBCVEuro || 0).toFixed(2)} | Binance ${Number(state.config.rateBinance || 0).toFixed(2)}${fixedNote}`, 'success');
+      }
+      return;
+    } catch (err) {
+      console.warn("Tasas referenciales desde caché local:", err.message);
+    }
+
+    const fallbackRate = Number(state.config.rateBCV || 939.56);
+    if (topRateEl) topRateEl.textContent = `Bs. ${fallbackRate.toFixed(2)}`;
+    if (pillEl) pillEl.style.opacity = '1';
+    renderRatesReferenceUI();
+    if (showFeedback) {
+      showToast(`Tasa BCV en caché: Bs. ${fallbackRate.toFixed(2)} / $`, 'info');
+    }
+  }
+
+  // Arranque e inicialización
+  document.addEventListener('DOMContentLoaded', () => {
+    loadState();
+    checkAuthentication();
+    setupEventListeners();
+    initPhotoCropperAdmin();
+    initAdminProfileSwitcher();
+    fetchLiveBcvRateAdmin(false);
+    renderAllAdminModules();
+    syncCatalogFromCloudAdmin(true);
+
+    // Actualización de tasa BCV periódica cada 30 min
+    setInterval(() => fetchLiveBcvRateAdmin(false), 30 * 60 * 1000);
+  });
+
+})();
