@@ -4426,19 +4426,478 @@
       return PUBLIC_STORE_URL;
     }
 
+    // =========================================================================
+    // GENERADOR DE CÓDIGO QR PURO (ISO-18004 ECC-M, 100 % OFFLINE SIN APIS)
+    // =========================================================================
+    const QR_GF_EXP = new Uint8Array(512);
+    const QR_GF_LOG = new Uint8Array(256);
+    (function initQrGalois() {
+      let x = 1;
+      for (let i = 0; i < 255; i++) {
+        QR_GF_EXP[i] = x;
+        QR_GF_LOG[x] = i;
+        x <<= 1;
+        if (x & 0x100) x ^= 0x11d;
+      }
+      for (let i = 255; i < 512; i++) QR_GF_EXP[i] = QR_GF_EXP[i - 255];
+    })();
+
+    function qrPolyMul(a, b) {
+      const out = new Uint8Array(a.length + b.length - 1);
+      for (let i = 0; i < a.length; i++) {
+        for (let j = 0; j < b.length; j++) {
+          if (a[i] && b[j]) out[i + j] ^= QR_GF_EXP[QR_GF_LOG[a[i]] + QR_GF_LOG[b[j]]];
+        }
+      }
+      return out;
+    }
+
+    function qrComputeRsEc(dataBytes, ecLen) {
+      let gen = new Uint8Array([1]);
+      for (let i = 0; i < ecLen; i++) gen = qrPolyMul(gen, new Uint8Array([1, QR_GF_EXP[i]]));
+      const rem = new Uint8Array(dataBytes.length + ecLen);
+      rem.set(dataBytes);
+      for (let i = 0; i < dataBytes.length; i++) {
+        const coef = rem[i];
+        if (coef !== 0) {
+          for (let j = 0; j < gen.length; j++) {
+            if (gen[j]) rem[i + j] ^= QR_GF_EXP[QR_GF_LOG[gen[j]] + QR_GF_LOG[coef]];
+          }
+        }
+      }
+      return rem.slice(dataBytes.length);
+    }
+
+    function generateQrMatrix(text) {
+      const utf8 = Array.from(new TextEncoder().encode(String(text || '')));
+      // Versiones 1..10, nivel de corrección M (15 % recuperación, óptimo para URLs)
+      const VERSIONS_M = [
+        [1, 26, 10, 1, 16, 0, 0, []],
+        [2, 44, 16, 1, 28, 0, 0, [6, 18]],
+        [3, 70, 26, 1, 44, 0, 0, [6, 22]],
+        [4, 100, 18, 2, 32, 0, 0, [6, 26]],
+        [5, 134, 24, 2, 43, 0, 0, [6, 30]],
+        [6, 172, 16, 4, 27, 0, 0, [6, 34]],
+        [7, 196, 18, 4, 31, 0, 0, [6, 22, 38]],
+        [8, 242, 22, 2, 38, 2, 39, [6, 24, 42]],
+        [9, 292, 22, 3, 36, 2, 37, [6, 26, 46]],
+        [10, 346, 26, 4, 43, 1, 44, [6, 28, 50]]
+      ];
+      let spec = null;
+      for (const v of VERSIONS_M) {
+        const totalDataCW = v[3] * v[4] + v[5] * v[6];
+        const countBits = v[0] < 10 ? 8 : 16;
+        if (4 + countBits + utf8.length * 8 <= totalDataCW * 8) {
+          spec = v;
+          break;
+        }
+      }
+      if (!spec) spec = VERSIONS_M[VERSIONS_M.length - 1];
+
+      const [ver, , ecPerBlk, g1Blks, g1Data, g2Blks, g2Data, alignCenters] = spec;
+      const totalDataCW = g1Blks * g1Data + g2Blks * g2Data;
+      const bits = [];
+      const pushBits = (val, len) => {
+        for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1);
+      };
+      pushBits(0b0100, 4); // Modo Byte
+      pushBits(utf8.length, ver < 10 ? 8 : 16);
+      utf8.forEach(b => pushBits(b, 8));
+      const maxBits = totalDataCW * 8;
+      for (let i = 0; i < 4 && bits.length < maxBits; i++) bits.push(0);
+      while (bits.length % 8 !== 0) bits.push(0);
+      const dataCW = [];
+      for (let i = 0; i < bits.length; i += 8) {
+        let byte = 0;
+        for (let j = 0; j < 8; j++) byte = (byte << 1) | bits[i + j];
+        dataCW.push(byte);
+      }
+      let padToggle = 0;
+      while (dataCW.length < totalDataCW) {
+        dataCW.push(padToggle++ % 2 === 0 ? 0xec : 0x11);
+      }
+
+      const dataBlocks = [];
+      const ecBlocks = [];
+      let offset = 0;
+      for (let b = 0; b < g1Blks; b++) {
+        const slice = new Uint8Array(dataCW.slice(offset, offset + g1Data));
+        offset += g1Data;
+        dataBlocks.push(slice);
+        ecBlocks.push(qrComputeRsEc(slice, ecPerBlk));
+      }
+      for (let b = 0; b < g2Blks; b++) {
+        const slice = new Uint8Array(dataCW.slice(offset, offset + g2Data));
+        offset += g2Data;
+        dataBlocks.push(slice);
+        ecBlocks.push(qrComputeRsEc(slice, ecPerBlk));
+      }
+
+      const finalStream = [];
+      const maxDataLen = Math.max(g1Data, g2Data);
+      for (let i = 0; i < maxDataLen; i++) {
+        for (const blk of dataBlocks) if (i < blk.length) finalStream.push(blk[i]);
+      }
+      for (let i = 0; i < ecPerBlk; i++) {
+        for (const ec of ecBlocks) if (i < ec.length) finalStream.push(ec[i]);
+      }
+
+      const size = ver * 4 + 17;
+      const base = Array.from({ length: size }, () => new Uint8Array(size));
+      const isFunc = Array.from({ length: size }, () => new Uint8Array(size));
+      const setMod = (r, c, dark) => {
+        if (r < 0 || c < 0 || r >= size || c >= size) return;
+        base[r][c] = dark ? 1 : 0;
+        isFunc[r][c] = 1;
+      };
+
+      const drawFinder = (r0, c0) => {
+        for (let dr = -1; dr <= 7; dr++) {
+          for (let dc = -1; dc <= 7; dc++) {
+            const r = r0 + dr, c = c0 + dc;
+            if (r < 0 || c < 0 || r >= size || c >= size) continue;
+            const inOuter = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+            const dark = inOuter && (
+              dr === 0 || dr === 6 || dc === 0 || dc === 6 ||
+              (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4)
+            );
+            setMod(r, c, dark);
+          }
+        }
+      };
+      drawFinder(0, 0);
+      drawFinder(0, size - 7);
+      drawFinder(size - 7, 0);
+
+      for (let i = 8; i < size - 8; i++) {
+        setMod(6, i, i % 2 === 0);
+        setMod(i, 6, i % 2 === 0);
+      }
+
+      for (const r of alignCenters) {
+        for (const c of alignCenters) {
+          if (isFunc[r][c]) continue;
+          for (let dr = -2; dr <= 2; dr++) {
+            for (let dc = -2; dc <= 2; dc++) {
+              const dark = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;
+              setMod(r + dr, c + dc, dark);
+            }
+          }
+        }
+      }
+
+      // Reservar áreas de formato
+      for (let i = 0; i <= 8; i++) {
+        if (!isFunc[8][i]) setMod(8, i, false);
+        if (!isFunc[i][8]) setMod(i, 8, false);
+      }
+      for (let i = 0; i < 8; i++) {
+        setMod(8, size - 1 - i, false);
+        setMod(size - 1 - i, 8, false);
+      }
+      setMod(4 * ver + 9, 8, true); // Módulo oscuro fijo
+
+      // Información de versión para V7+
+      if (ver >= 7) {
+        let rem = ver << 12;
+        for (let i = 5; i >= 0; i--) {
+          if (rem & (1 << (i + 12))) rem ^= (0x1f25 << i);
+        }
+        const vBits = (ver << 12) | rem;
+        for (let i = 0; i < 18; i++) {
+          const dark = Boolean((vBits >>> i) & 1);
+          const a = Math.floor(i / 3);
+          const b = size - 11 + (i % 3);
+          setMod(a, b, dark);
+          setMod(b, a, dark);
+        }
+      }
+
+      // Colocar bits en zig-zag
+      const streamBits = [];
+      finalStream.forEach(byte => {
+        for (let i = 7; i >= 0; i--) streamBits.push((byte >>> i) & 1);
+      });
+      let bitIdx = 0;
+      let dirUp = true;
+      for (let col = size - 1; col > 0; col -= 2) {
+        if (col === 6) col--;
+        for (let step = 0; step < size; step++) {
+          const row = dirUp ? (size - 1 - step) : step;
+          for (let dc = 0; dc < 2; dc++) {
+            const c = col - dc;
+            if (!isFunc[row][c]) {
+              base[row][c] = bitIdx < streamBits.length ? streamBits[bitIdx++] : 0;
+            }
+          }
+        }
+        dirUp = !dirUp;
+      }
+
+      const maskFns = [
+        (r, c) => (r + c) % 2 === 0,
+        (r) => r % 2 === 0,
+        (r, c) => c % 3 === 0,
+        (r, c) => (r + c) % 3 === 0,
+        (r, c) => (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0,
+        (r, c) => ((r * c) % 2 + (r * c) % 3) === 0,
+        (r, c) => (((r * c) % 2 + (r * c) % 3) % 2) === 0,
+        (r, c) => (((r + c) % 2 + (r * c) % 3) % 2) === 0
+      ];
+
+      const applyFormat = (mat, maskId) => {
+        const data5 = (0b00 << 3) | maskId; // ECC Level M = 00
+        let rem = data5 << 10;
+        for (let i = 4; i >= 0; i--) {
+          if (rem & (1 << (i + 10))) rem ^= (0x537 << i);
+        }
+        const fmt = ((data5 << 10) | rem) ^ 0x5412;
+        const coords1 = [
+          [8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8],
+          [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8]
+        ];
+        const coords2 = [
+          [size - 1, 8], [size - 2, 8], [size - 3, 8], [size - 4, 8], [size - 5, 8], [size - 6, 8], [size - 7, 8],
+          [8, size - 8], [8, size - 7], [8, size - 6], [8, size - 5], [8, size - 4], [8, size - 3], [8, size - 2], [8, size - 1]
+        ];
+        for (let i = 0; i < 15; i++) {
+          const bit = (fmt >>> (14 - i)) & 1;
+          mat[coords1[i][0]][coords1[i][1]] = bit;
+          mat[coords2[i][0]][coords2[i][1]] = bit;
+        }
+      };
+
+      const scoreMatrix = (mat) => {
+        let penalty = 0;
+        for (let r = 0; r < size; r++) {
+          let run = 1;
+          for (let c = 1; c < size; c++) {
+            if (mat[r][c] === mat[r][c - 1]) {
+              run++;
+              if (run === 5) penalty += 3;
+              else if (run > 5) penalty += 1;
+            } else run = 1;
+          }
+        }
+        for (let c = 0; c < size; c++) {
+          let run = 1;
+          for (let r = 1; r < size; r++) {
+            if (mat[r][c] === mat[r - 1][c]) {
+              run++;
+              if (run === 5) penalty += 3;
+              else if (run > 5) penalty += 1;
+            } else run = 1;
+          }
+        }
+        for (let r = 0; r < size - 1; r++) {
+          for (let c = 0; c < size - 1; c++) {
+            const v = mat[r][c];
+            if (v === mat[r][c + 1] && v === mat[r + 1][c] && v === mat[r + 1][c + 1]) penalty += 3;
+          }
+        }
+        let darkCount = 0;
+        for (let r = 0; r < size; r++) {
+          for (let c = 0; c < size; c++) darkCount += mat[r][c];
+        }
+        const pctDiff = Math.abs(Math.round((darkCount * 100) / (size * size)) - 50);
+        penalty += Math.floor(pctDiff / 5) * 10;
+        return penalty;
+      };
+
+      let bestMat = null;
+      let bestScore = Infinity;
+      for (let m = 0; m < 8; m++) {
+        const cand = base.map((row, r) => {
+          const copy = new Uint8Array(row);
+          for (let c = 0; c < size; c++) {
+            if (!isFunc[r][c] && maskFns[m](r, c)) copy[c] ^= 1;
+          }
+          return copy;
+        });
+        applyFormat(cand, m);
+        const sc = scoreMatrix(cand);
+        if (sc < bestScore) {
+          bestScore = sc;
+          bestMat = cand;
+        }
+      }
+      return bestMat;
+    }
+
+    function drawQrOnCanvas(canvas, text, fgColor = '#3a0e27', bgColor = '#ffffff', quietModules = 4) {
+      if (!canvas) return false;
+      const mat = generateQrMatrix(text);
+      const n = mat.length;
+      const totalMods = n + quietModules * 2;
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.fillStyle = bgColor;
+      ctx.fillRect(0, 0, w, h);
+      const cell = Math.floor(Math.min(w, h) / totalMods);
+      const qrPx = cell * totalMods;
+      const offX = Math.floor((w - qrPx) / 2);
+      const offY = Math.floor((h - qrPx) / 2);
+      ctx.fillStyle = fgColor;
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          if (mat[r][c]) {
+            ctx.fillRect(offX + (c + quietModules) * cell, offY + (r + quietModules) * cell, cell, cell);
+          }
+        }
+      }
+      return true;
+    }
+
+    function triggerPngDownload(canvas, filename) {
+      const link = document.createElement('a');
+      link.download = filename;
+      link.href = canvas.toDataURL('image/png');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+
+    function downloadCleanQrPng() {
+      const publicUrl = getCleanPublicStoreUrl();
+      const c = document.createElement('canvas');
+      c.width = 1000;
+      c.height = 1000;
+      drawQrOnCanvas(c, publicUrl, '#1f0815', '#ffffff', 4);
+      triggerPngDownload(c, 'QR_Tiendas_Yolo_Catalogo.png');
+      showToast('🖼️ Código QR (PNG 1000×1000) descargado.', 'success');
+    }
+
+    function downloadBrandedQrPoster() {
+      const publicUrl = getCleanPublicStoreUrl();
+      const W = 1080;
+      const H = 1350;
+      const c = document.createElement('canvas');
+      c.width = W;
+      c.height = H;
+      const ctx = c.getContext('2d');
+
+      const renderPoster = (logoImg) => {
+        // Fondo pastel lujo
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+        bgGrad.addColorStop(0, '#fdf2f8');
+        bgGrad.addColorStop(0.55, '#ffffff');
+        bgGrad.addColorStop(1, '#fce7f3');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, W, H);
+
+        // Encabezado ciruela / rosa Yolo
+        const headGrad = ctx.createLinearGradient(0, 0, W, 280);
+        headGrad.addColorStop(0, '#8d2d62');
+        headGrad.addColorStop(0.55, '#c4548e');
+        headGrad.addColorStop(1, '#d585ac');
+        ctx.fillStyle = headGrad;
+        ctx.fillRect(0, 0, W, 275);
+
+        // Logo circular centrado
+        const cx = W / 2;
+        if (logoImg) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(cx, 108, 66, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.lineWidth = 6;
+          ctx.strokeStyle = '#f9dbe9';
+          ctx.stroke();
+          ctx.clip();
+          ctx.drawImage(logoImg, cx - 64, 44, 128, 128);
+          ctx.restore();
+        }
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 54px Georgia, serif';
+        ctx.fillText('Tiendas Yolo®', cx, 224);
+        ctx.fillStyle = 'rgba(255,255,255,0.92)';
+        ctx.font = '600 24px sans-serif';
+        ctx.fillText('Insumos profesionales para uñas, cejas y pestañas', cx, 258);
+
+        // Título central
+        ctx.fillStyle = '#5c173d';
+        ctx.font = 'bold 42px sans-serif';
+        ctx.fillText('¡Escanea y compra online!', cx, 355);
+        ctx.fillStyle = '#7c4765';
+        ctx.font = '500 26px sans-serif';
+        ctx.fillText('Catálogo actualizado · Precios al día · Pedidos por WhatsApp', cx, 398);
+
+        // Tarjeta blanca contenedora del QR
+        const cardX = 165, cardY = 440, cardW = 750, cardH = 680, rad = 36;
+        ctx.save();
+        ctx.shadowColor = 'rgba(141, 45, 98, 0.16)';
+        ctx.shadowBlur = 32;
+        ctx.shadowOffsetY = 12;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(cardX + rad, cardY);
+        ctx.arcTo(cardX + cardW, cardY, cardX + cardW, cardY + cardH, rad);
+        ctx.arcTo(cardX + cardW, cardY + cardH, cardX, cardY + cardH, rad);
+        ctx.arcTo(cardX, cardY + cardH, cardX, cardY, rad);
+        ctx.arcTo(cardX, cardY, cardX + cardW, cardY, rad);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.strokeStyle = '#e7b5ce';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        // Dibujar matriz QR nítida dentro de la tarjeta
+        const qrCanvas = document.createElement('canvas');
+        qrCanvas.width = 610;
+        qrCanvas.height = 610;
+        drawQrOnCanvas(qrCanvas, publicUrl, '#330c22', '#ffffff', 3);
+        ctx.drawImage(qrCanvas, cx - 305, cardY + 35);
+
+        // Pie con enlace y redes
+        ctx.fillStyle = '#8d2d62';
+        ctx.font = 'bold 28px sans-serif';
+        ctx.fillText('moigon2408xp-pixel.github.io/Tiendas-Yolo', cx, 1185);
+
+        ctx.fillStyle = '#5c3c4e';
+        ctx.font = '600 25px sans-serif';
+        ctx.fillText('Instagram & TikTok: @tiendas.yolo  ·  WhatsApp: 0414-6553430', cx, 1236);
+
+        ctx.fillStyle = '#9c6e87';
+        ctx.font = '500 22px sans-serif';
+        ctx.fillText('Maracaibo, Venezuela  ·  Delivery GPS & Envíos Nacionales', cx, 1286);
+
+        triggerPngDownload(c, 'Tarjeta_QR_Tiendas_Yolo.png');
+        showToast('⬇️ Tarjeta QR lista para imprimir o compartir descargada.', 'success');
+      };
+
+      const logo = new Image();
+      logo.crossOrigin = 'anonymous';
+      logo.onload = () => renderPoster(logo);
+      logo.onerror = () => renderPoster(null);
+      logo.src = 'logo-yolo.png';
+    }
+
     const shareModal = document.getElementById('modal-share-store');
     const shareUrlInput = document.getElementById('share-store-url-input');
+    const shareQrCanvas = document.getElementById('share-store-qr-canvas');
     const btnShareTop = document.getElementById('btn-share-store-top');
     const btnShareCfg = document.getElementById('btn-share-store-from-cfg');
     const btnShareCopyInline = document.getElementById('btn-share-copy-inline');
     const btnShareNative = document.getElementById('btn-share-native');
     const btnShareWa = document.getElementById('btn-share-whatsapp');
+    const btnDownloadQrPoster = document.getElementById('btn-download-qr-poster');
+    const btnDownloadQrClean = document.getElementById('btn-download-qr-clean');
 
     function openShareStoreModal() {
       const publicUrl = getCleanPublicStoreUrl();
       if (shareUrlInput) shareUrlInput.value = publicUrl;
+      if (shareQrCanvas) drawQrOnCanvas(shareQrCanvas, publicUrl, '#3a0e27', '#ffffff', 3);
       if (shareModal) shareModal.style.display = 'flex';
     }
+
+    if (btnDownloadQrPoster) btnDownloadQrPoster.addEventListener('click', downloadBrandedQrPoster);
+    if (btnDownloadQrClean) btnDownloadQrClean.addEventListener('click', downloadCleanQrPng);
 
     async function copyPublicStoreLink() {
       const publicUrl = getCleanPublicStoreUrl();
