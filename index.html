@@ -12,16 +12,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Administrador">
-  <link rel="icon" type="image/png" href="favicon.png?v=27">
-  <link rel="apple-touch-icon" href="icon-192.png?v=27">
-  <link rel="manifest" href="manifest-admin.webmanifest?v=27">
+  <link rel="icon" type="image/png" href="favicon.png?v=30">
+  <link rel="apple-touch-icon" href="icon-192.png?v=30">
+  <link rel="manifest" href="manifest-admin.webmanifest?v=30">
 
   <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com">
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=20261217_v27">
+  <link rel="stylesheet" href="styles.css?v=20261218_v30">
   <style>
     /* Estilos Luxury Backoffice Tiendas Yolo */
     :root {
@@ -605,8 +605,8 @@
       </button>
 
       <!-- Botón Compartir Enlace Público de la Tienda -->
-      <button type="button" class="admin-pill-btn" id="btn-share-store-top" style="border:1px solid rgba(255,255,255,0.45); cursor:pointer; display:inline-flex; align-items:center; gap:5px; background:rgba(255,255,255,0.92); color:#471431; padding:6px 12px; border-radius:var(--radius-pill); font-weight:800; font-size:0.8rem; box-shadow:0 2px 8px rgba(0,0,0,0.12);" title="Compartir enlace público de la tienda con clientas">
-        📤 Compartir
+      <button type="button" class="admin-pill-btn" id="btn-share-store-top" style="border:1px solid rgba(255,255,255,0.45); cursor:pointer; display:inline-flex; align-items:center; gap:5px; background:rgba(255,255,255,0.92); color:#471431; padding:6px 12px; border-radius:var(--radius-pill); font-weight:800; font-size:0.8rem; box-shadow:0 2px 8px rgba(0,0,0,0.12);" title="Compartir enlace público y descargar Código QR de la tienda">
+        📤 Compartir / QR
       </button>
 
       <!-- Tasa Oficial BCV en vivo (Click para actualizar) -->
@@ -1555,7 +1555,7 @@
           </div>
           <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
             <button type="button" class="btn-primary" id="btn-open-categories-from-cfg">🏷️ Gestionar Rubros del Catálogo</button>
-            <button type="button" class="btn-secondary" id="btn-share-store-from-cfg">📤 Compartir Enlace Público</button>
+            <button type="button" class="btn-secondary" id="btn-share-store-from-cfg">📤 Compartir Tienda &amp; Descargar QR</button>
           </div>
         </div>
 
@@ -2567,17 +2567,38 @@
     </div>
   </div>
 
-  <!-- MODAL: COMPARTIR ENLACE PÚBLICO DE LA TIENDA -->
+  <!-- MODAL: COMPARTIR ENLACE PÚBLICO Y CÓDIGO QR DE LA TIENDA -->
   <div class="modal-overlay" id="modal-share-store" style="display:none; z-index:105000;">
-    <div class="modal-window" style="max-width:460px; width:94%;">
+    <div class="modal-window" style="max-width:480px; width:94%;">
       <div class="modal-header">
-        <h3 class="modal-title">📤 Compartir Tienda Pública</h3>
+        <h3 class="modal-title">📤 Compartir Tienda &amp; Código QR</h3>
         <button type="button" class="close-modal-btn" data-close-modal="modal-share-store">✕</button>
       </div>
       <div class="modal-body">
-        <p style="font-size:0.84rem; color:var(--text-secondary); line-height:1.45;">
-          Comparte este enlace por WhatsApp, estados, bio de Instagram o TikTok. Tus clientas verán el catálogo al instante sin descargar nada.
+        <p style="font-size:0.84rem; color:var(--text-secondary); line-height:1.45; margin-top:0;">
+          Comparte el enlace o descarga el <strong>Código QR oficial</strong> para imprimir en el mostrador, incluir en bolsas de entrega o publicar en estados e Instagram.
         </p>
+
+        <!-- VISTA PREVIA DEL CÓDIGO QR OFICIAL -->
+        <div class="share-qr-card-box" style="background:linear-gradient(145deg, #fff5fa, #ffffff); border:1.5px solid var(--border-rose); border-radius:16px; padding:16px; text-align:center; margin:12px 0;">
+          <div style="display:inline-flex; align-items:center; gap:6px; background:rgba(158,60,113,0.1); color:var(--ty-primary-dark); font-size:0.74rem; font-weight:800; padding:3px 12px; border-radius:999px; margin-bottom:10px;">
+            📲 Escanea con la cámara para entrar al catálogo
+          </div>
+          <div style="display:flex; justify-content:center; align-items:center;">
+            <canvas id="share-store-qr-canvas" width="220" height="220" style="width:200px; height:200px; border-radius:12px; background:#ffffff; padding:8px; box-shadow:0 6px 20px rgba(158,60,113,0.16); border:1px solid rgba(213,133,172,0.45);"></canvas>
+          </div>
+          <div style="font-size:0.74rem; color:var(--text-muted); margin-top:8px; font-weight:600;">
+            Tiendas Yolo® · Catálogo Oficial Público
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px;">
+            <button type="button" class="btn-primary" id="btn-download-qr-poster" style="justify-content:center; font-size:0.78rem; padding:9px 10px;">
+              ⬇️ Tarjeta QR (Imprimir)
+            </button>
+            <button type="button" class="btn-secondary" id="btn-download-qr-clean" style="justify-content:center; font-size:0.78rem; padding:9px 10px;">
+              🖼️ Solo QR (PNG)
+            </button>
+          </div>
+        </div>
 
         <div class="share-link-box">
           <input type="text" id="share-store-url-input" readonly value="">
@@ -2590,7 +2611,7 @@
         </div>
 
         <div class="share-privacy-note">
-          🔒 <strong>Privacidad garantizada:</strong> este enlace es 100 % público para clientas. No incluye acceso ni atajos ocultos hacia tu App Interna ni tu información financiera.
+          🔒 <strong>Privacidad garantizada:</strong> tanto este enlace como el Código QR apuntan únicamente a la tienda pública para clientas. Nunca exponen tu App Administrador ni tu información financiera.
         </div>
       </div>
     </div>
@@ -2644,6 +2665,6 @@
   <div id="toast-notification-container" class="toast-container"></div>
 
   <!-- SCRIPT PRIVADO DEL PANEL DE GESTIÓN -->
-  <script src="admin.js?v=20261217_v27"></script>
+  <script src="admin.js?v=20261218_v30"></script>
 </body>
 </html>
