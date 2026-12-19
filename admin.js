@@ -204,6 +204,12 @@
     // Config & Nube reference cards
     const cUsd = document.getElementById('cfg-ref-bcv-usd');
     if (cUsd) cUsd.textContent = fmt(ctx.bcvUsd);
+    const cUsdFoot = document.getElementById('cfg-ref-bcv-foot');
+    if (cUsdFoot) {
+      const fv = state.config && state.config.bcvFechaValor ? formatDateVE(state.config.bcvFechaValor) : '';
+      const src = (state.config && state.config.bcvSource === 'bcv.org.ve') ? 'bcv.org.ve directo' : 'BCV oficial';
+      cUsdFoot.textContent = fv ? `${src} · Fecha valor: ${fv}` : 'Tasa oficial mostrada al cliente';
+    }
     const cEur = document.getElementById('cfg-ref-bcv-eur');
     if (cEur) cEur.textContent = fmt(ctx.bcvEur);
     const cBin = document.getElementById('cfg-ref-binance');
@@ -280,27 +286,31 @@
     const mode = document.getElementById('cfg-pricing-mode')?.value || 'manual';
     const fixedRaw = parseFloat(String(document.getElementById('cfg-fixed-rate-bs')?.value || '0').replace(',', '.')) || 0;
     const rounding = document.getElementById('cfg-price-rounding')?.value || 'ceil_half';
+    const bcvSyncMode = document.getElementById('cfg-bcv-sync-mode')?.value || 'bcv_direct';
 
     if (mode === 'manual' && fixedRaw <= 0) {
       showToast('Escribe una Tasa Fija en Bs mayor a 0 (ej. 1100) o elige modo Automático.', 'error');
       return;
     }
 
+    const syncModeChanged = state.config.bcvSyncMode !== bcvSyncMode;
     state.config.pricingMode = mode;
     state.config.tasaFijaTienda = fixedRaw;
     state.config.priceRoundingMode = rounding;
+    state.config.bcvSyncMode = bcvSyncMode;
     saveState();
     renderAllAdminModules();
 
     const ctx = getPricingContext();
-    showToast(`Tasa de tienda guardada (${formatBsVE(ctx.activeTargetRate)} · ${getRoundingShortLabel(rounding)}). Sincronizando nube...`, 'success');
+    showToast(`Política de tasas guardada (${formatBsVE(ctx.activeTargetRate)} · ${getRoundingShortLabel(rounding)}). Sincronizando nube...`, 'success');
 
     if (state.config.sheetsApiUrl) {
       const jobs = [
         syncWithSheets('update_config', { key: 'pricingMode', value: mode }, true),
         syncWithSheets('update_config', { key: 'tasaFijaTienda', value: fixedRaw }, true),
         syncWithSheets('update_config', { key: 'priceRoundingMode', value: rounding }, true),
-        syncWithSheets('update_config', { key: 'rateBCV', value: Number(state.config.rateBCV || 939.56) }, true)
+        syncWithSheets('update_config', { key: 'bcvSyncMode', value: bcvSyncMode }, true),
+        syncWithSheets('update_config', { key: 'rateBCV', value: Number(state.config.rateBCV || 947.40) }, true)
       ];
       if (Number(state.config.rateBCVEuro) > 0) {
         jobs.push(syncWithSheets('update_config', { key: 'rateBCVEuro', value: Number(state.config.rateBCVEuro) }, true));
@@ -309,7 +319,11 @@
         jobs.push(syncWithSheets('update_config', { key: 'rateBinance', value: Number(state.config.rateBinance) }, true));
       }
       await Promise.all(jobs).catch(() => {});
-      showToast('☁️ Tasa Fija y Redondeo sincronizados en la tienda pública.', 'success');
+      if (syncModeChanged) {
+        await fetchLiveBcvRateAdmin(true);
+      } else {
+        showToast('☁️ Tasa Fija, Redondeo y Modo BCV sincronizados en la tienda pública.', 'success');
+      }
     }
   }
 
@@ -710,6 +724,9 @@
     if (!state.config.priceRoundingMode) {
       state.config.priceRoundingMode = 'ceil_half';
     }
+    if (!state.config.bcvSyncMode) {
+      state.config.bcvSyncMode = 'bcv_direct';
+    }
 
     // Seed de Manicuristas / CRM si está vacío para dar valor inmediato (solo primera vez)
     const clientsSeeded = localStorage.getItem('TY_CLIENTS_SEEDED');
@@ -1077,6 +1094,9 @@
           state.config.tasaFijaTienda = Math.max(0, Number(cc.tasaFijaTienda) || 0);
         }
         if (cc.priceRoundingMode) state.config.priceRoundingMode = String(cc.priceRoundingMode);
+        if (cc.bcvSyncMode) state.config.bcvSyncMode = String(cc.bcvSyncMode);
+        if (cc.ABOUT_SPACE_PHOTO_URL !== undefined) state.config.aboutSpacePhotoUrl = String(cc.ABOUT_SPACE_PHOTO_URL || '').trim();
+        if (cc.ABOUT_SPACE_PHOTO_CAPTION !== undefined) state.config.aboutSpacePhotoCaption = String(cc.ABOUT_SPACE_PHOTO_CAPTION || '').trim();
         if (Number(cc.rateBCVEuro) > 0 && !state.config.rateBCVEuro) state.config.rateBCVEuro = Number(cc.rateBCVEuro);
         if (Number(cc.rateBinance) > 0 && !state.config.rateBinance) state.config.rateBinance = Number(cc.rateBinance);
         if (cc.whatsappNumber) state.config.whatsappNumber = String(cc.whatsappNumber);
@@ -3738,7 +3758,15 @@
     if (fixedInp) fixedInp.value = Number(state.config.tasaFijaTienda || 0) > 0 ? Number(state.config.tasaFijaTienda).toFixed(2) : '';
     const roundSel = document.getElementById('cfg-price-rounding');
     if (roundSel) roundSel.value = state.config.priceRoundingMode || 'ceil_half';
+    const bcvModeSel = document.getElementById('cfg-bcv-sync-mode');
+    if (bcvModeSel) bcvModeSel.value = state.config.bcvSyncMode || 'bcv_direct';
     renderRatesReferenceUI();
+    const aboutPrev = document.getElementById('cfg-about-photo-preview');
+    const aboutCap = document.getElementById('cfg-about-photo-caption');
+    const aboutSt = document.getElementById('cfg-about-photo-status');
+    if (aboutPrev) aboutPrev.src = state.config.aboutSpacePhotoUrl || 'logo-yolo.png';
+    if (aboutCap) aboutCap.value = state.config.aboutSpacePhotoCaption || '';
+    if (aboutSt) aboutSt.textContent = state.config.aboutSpacePhotoUrl ? '✅ Foto activa en "Sobre Nosotros"' : 'Sin foto cargada aún';
     const waInput = document.getElementById('cfg-whatsapp');
     if (waInput) waInput.value = state.config.whatsappNumber || '584146553430';
 
@@ -4018,6 +4046,65 @@
 
     const btnSaveRatesPolicy = document.getElementById('btn-save-rates-policy');
     if (btnSaveRatesPolicy) btnSaveRatesPolicy.addEventListener('click', saveRatesPolicyToCloud);
+
+    // Foto de Nuestro Espacio ("Sobre Nosotros") — subida 1080×1080 a Drive + Sheets
+    const aboutPhotoUpload = document.getElementById('cfg-about-photo-upload');
+    const aboutPhotoCap = document.getElementById('cfg-about-photo-caption');
+    const aboutPhotoClear = document.getElementById('btn-cfg-about-photo-clear');
+    if (aboutPhotoUpload) {
+      aboutPhotoUpload.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const prevUrl = state.config.aboutSpacePhotoUrl || '';
+        const prevImg = document.getElementById('cfg-about-photo-preview');
+        const stEl = document.getElementById('cfg-about-photo-status');
+        openPhotoCropperAdmin(file, async (dataUrl) => {
+          if (prevImg) prevImg.src = dataUrl;
+          if (stEl) stEl.textContent = '☁️ Subiendo foto a Drive...';
+          const res = await syncWithSheets('upload_photo', {
+            base64: dataUrl,
+            fileName: 'espacio_tiendas_yolo.jpg',
+            subfolder: 'productos',
+            oldUrl: prevUrl,
+            productId: 'ABOUT_SPACE'
+          }, true);
+          const finalUrl = (res && res.success && res.data && res.data.url) ? res.data.url : dataUrl;
+          const capVal = aboutPhotoCap ? aboutPhotoCap.value.trim() : '';
+          state.config.aboutSpacePhotoUrl = finalUrl;
+          state.config.aboutSpacePhotoCaption = capVal;
+          saveState();
+          if (prevImg) prevImg.src = finalUrl;
+          await Promise.all([
+            syncWithSheets('update_config', { key: 'ABOUT_SPACE_PHOTO_URL', value: finalUrl }, true),
+            syncWithSheets('update_config', { key: 'ABOUT_SPACE_PHOTO_CAPTION', value: capVal }, true)
+          ]).catch(() => {});
+          if (stEl) stEl.textContent = '✅ Foto activa en "Sobre Nosotros"';
+          showToast('📸 ¡Foto de tu espacio publicada en "Sobre Nosotros"!', 'success');
+        });
+        aboutPhotoUpload.value = '';
+      });
+    }
+    if (aboutPhotoCap) {
+      aboutPhotoCap.addEventListener('change', () => {
+        state.config.aboutSpacePhotoCaption = aboutPhotoCap.value.trim();
+        saveState();
+        syncWithSheets('update_config', { key: 'ABOUT_SPACE_PHOTO_CAPTION', value: state.config.aboutSpacePhotoCaption }, true);
+      });
+    }
+    if (aboutPhotoClear) {
+      aboutPhotoClear.addEventListener('click', async () => {
+        if (!state.config.aboutSpacePhotoUrl) return;
+        if (!confirm('¿Quitar la foto actual de la sección "Sobre Nosotros"?')) return;
+        state.config.aboutSpacePhotoUrl = '';
+        saveState();
+        const prevImg = document.getElementById('cfg-about-photo-preview');
+        const stEl = document.getElementById('cfg-about-photo-status');
+        if (prevImg) prevImg.src = 'logo-yolo.png';
+        if (stEl) stEl.textContent = 'Sin foto cargada aún';
+        await syncWithSheets('update_config', { key: 'ABOUT_SPACE_PHOTO_URL', value: '' }, true);
+        showToast('🗑️ Foto retirada de "Sobre Nosotros".', 'info');
+      });
+    }
 
     const prodPriceInput = document.getElementById('prod-price-usd');
     if (prodPriceInput) prodPriceInput.addEventListener('input', updateProductBcvLivePreview);
@@ -5731,7 +5818,14 @@
     if (showFeedback && pillEl) pillEl.style.opacity = '0.6';
 
     try {
-      const [usdRes, eurRes, parRes] = await Promise.allSettled([
+      const bcvSyncMode = (state.config && state.config.bcvSyncMode) || 'bcv_direct';
+      const sheetsUrl = (state.config && state.config.sheetsApiUrl) || DEFAULT_SHEETS_URL;
+      const bcvDirectPromise = (bcvSyncMode !== 'fecha_valor' && sheetsUrl && sheetsUrl.includes('script.google.com'))
+        ? fetch(`${sheetsUrl}${sheetsUrl.includes('?') ? '&' : '?'}action=get_bcv_live${showFeedback ? '&force=1' : ''}&_ts=${Date.now()}`).then(r => r.ok ? r.json() : null).catch(() => null)
+        : Promise.resolve(null);
+
+      const [bcvDirectRes, usdRes, eurRes, parRes] = await Promise.allSettled([
+        bcvDirectPromise,
         fetch("https://ve.dolarapi.com/v1/dolares/oficial", { cache: "no-cache" }),
         fetch("https://ve.dolarapi.com/v1/euros/oficial", { cache: "no-cache" }),
         fetch("https://ve.dolarapi.com/v1/dolares/paralelo", { cache: "no-cache" })
@@ -5740,12 +5834,27 @@
       let usdVal = 0;
       let eurVal = 0;
       let parVal = 0;
+      let fechaValor = '';
+      let bcvSource = 'dolarapi';
 
-      if (usdRes.status === 'fulfilled' && usdRes.value && usdRes.value.ok) {
+      if (bcvDirectRes.status === 'fulfilled' && bcvDirectRes.value && bcvDirectRes.value.success && bcvDirectRes.value.data) {
+        const bd = bcvDirectRes.value.data;
+        if (Number(bd.usd) > 0) {
+          usdVal = Number(bd.usd);
+          bcvSource = bd.source || 'bcv.org.ve';
+        }
+        if (Number(bd.eur) > 0) eurVal = Number(bd.eur);
+        if (bd.fechaValor) fechaValor = String(bd.fechaValor);
+      }
+
+      if (usdVal <= 0 && usdRes.status === 'fulfilled' && usdRes.value && usdRes.value.ok) {
         try {
           const d = await usdRes.value.json();
           const avg = Number(d.promedio || d.venta || d.compra || 0);
-          if (avg > 0) usdVal = avg;
+          if (avg > 0) {
+            usdVal = avg;
+            if (!fechaValor && d.fechaActualizacion) fechaValor = String(d.fechaActualizacion).slice(0, 10);
+          }
         } catch (e) {}
       }
       if (usdVal <= 0) {
@@ -5758,7 +5867,7 @@
         } catch (e) {}
       }
 
-      if (eurRes.status === 'fulfilled' && eurRes.value && eurRes.value.ok) {
+      if (eurVal <= 0 && eurRes.status === 'fulfilled' && eurRes.value && eurRes.value.ok) {
         try {
           const d = await eurRes.value.json();
           const avg = Number(d.promedio || d.venta || d.compra || 0);
@@ -5786,6 +5895,8 @@
       let updatedAny = false;
       if (usdVal > 0 && !state.config.isManualRate) {
         state.config.rateBCV = Number(usdVal.toFixed(4));
+        state.config.bcvFechaValor = fechaValor;
+        state.config.bcvSource = bcvSource;
         updatedAny = true;
       }
       if (eurVal > 0) {
