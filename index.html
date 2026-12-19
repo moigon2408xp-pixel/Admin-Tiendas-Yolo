@@ -12,16 +12,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Administrador">
-  <link rel="icon" type="image/png" href="favicon.png?v=30">
-  <link rel="apple-touch-icon" href="icon-192.png?v=30">
-  <link rel="manifest" href="manifest-admin.webmanifest?v=30">
+  <link rel="icon" type="image/png" href="favicon.png?v=31">
+  <link rel="apple-touch-icon" href="icon-192.png?v=31">
+  <link rel="manifest" href="manifest-admin.webmanifest?v=31">
 
   <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com">
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=20261218_v30">
+  <link rel="stylesheet" href="styles.css?v=20261218_v31">
   <style>
     /* Estilos Luxury Backoffice Tiendas Yolo */
     :root {
@@ -1331,8 +1331,8 @@
                 <span>💵 Dólar Oficial BCV</span>
                 <span class="rate-ref-pill">USD</span>
               </div>
-              <div class="rate-ref-card-val" id="cfg-ref-bcv-usd">Bs. 939,56</div>
-              <div class="rate-ref-card-foot">Tasa oficial mostrada al cliente</div>
+              <div class="rate-ref-card-val" id="cfg-ref-bcv-usd">Bs. 947,40</div>
+              <div class="rate-ref-card-foot" id="cfg-ref-bcv-foot">Tasa oficial mostrada al cliente</div>
             </div>
             <div class="rate-ref-card ref-eur">
               <div class="rate-ref-card-head">
@@ -1382,6 +1382,17 @@
                   <option value="exact">🎯 Exacto a 2 decimales (sin redondeo)</option>
                 </select>
               </div>
+            </div>
+
+            <div class="form-group" style="margin:10px 0 12px; padding:10px 12px; background:var(--bg-subtle); border:1px solid var(--border-rose); border-radius:var(--radius-md);">
+              <label for="cfg-bcv-sync-mode" class="form-label" style="margin-bottom:5px;">⚡ Cuándo actualizar la Tasa Oficial BCV:</label>
+              <select id="cfg-bcv-sync-mode" class="select-styled">
+                <option value="bcv_direct">⚡ Al publicar BCV (bcv.org.ve directo · toma la tasa del lunes los viernes en la tarde para el fds)</option>
+                <option value="fecha_valor">📅 Solo fecha valor vigente del día (espera al día hábil siguiente)</option>
+              </select>
+              <span class="form-hint" style="display:block; margin-top:4px;">
+                Activo por defecto en <strong>bcv.org.ve directo</strong>: en cuanto el BCV publique la nueva tasa en la tarde, ambas apps trabajan con ese precio de inmediato (incluyendo fines de semana).
+              </span>
             </div>
 
             <!-- VISTA PREVIA EN VIVO CON PRODUCTOS REALES -->
@@ -1542,6 +1553,31 @@
           <span class="form-hint" style="display:block; margin-top:8px;">
             Deja vacío cualquier campo que no quieras cambiar. Los PINs se guardan cifrados (SHA-256) en Google Sheets.
           </span>
+        </div>
+
+        <!-- FOTO DE NUESTRO ESPACIO ("SOBRE NOSOTROS") -->
+        <div class="settings-card">
+          <div class="card-icon-title">
+            <span class="card-icon">📸</span>
+            <div>
+              <h4 class="card-heading">Foto de Nuestro Espacio ("Sobre Nosotros")</h4>
+              <p class="card-subheading">Sube una foto de tu espacio de trabajo o mostrador para humanizar la sección <strong>Sobre Nosotros</strong> en la tienda pública y generar mayor confianza.</p>
+            </div>
+          </div>
+          <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:8px;">
+            <img id="cfg-about-photo-preview" src="logo-yolo.png" alt="Espacio Tiendas Yolo" referrerpolicy="no-referrer" style="width:92px; height:92px; border-radius:14px; object-fit:cover; border:2px solid var(--border-rose); background:#fff;" onerror="this.onerror=null; this.src='logo-yolo.png'">
+            <div style="flex:1; min-width:210px; display:flex; flex-direction:column; gap:8px;">
+              <input type="text" id="cfg-about-photo-caption" class="form-input" placeholder="Pie de foto opcional (ej: Nuestro espacio en Av. C2, Maracaibo)" maxlength="90">
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <label class="btn-primary" style="cursor:pointer; display:inline-flex; align-items:center; gap:6px; font-size:0.8rem; padding:7px 14px;">
+                  📷 Subir y Encuadrar Foto (1080×1080)
+                  <input type="file" id="cfg-about-photo-upload" accept="image/*" style="display:none;">
+                </label>
+                <button type="button" class="btn-secondary" id="btn-cfg-about-photo-clear" style="font-size:0.78rem; padding:7px 12px;">🗑️ Quitar foto</button>
+                <span id="cfg-about-photo-status" style="font-size:0.74rem; color:var(--text-muted);">Sin foto cargada aún</span>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- RUBROS / CATEGORÍAS PERSONALIZABLES DEL CATÁLOGO -->
@@ -2665,6 +2701,6 @@
   <div id="toast-notification-container" class="toast-container"></div>
 
   <!-- SCRIPT PRIVADO DEL PANEL DE GESTIÓN -->
-  <script src="admin.js?v=20261218_v30"></script>
+  <script src="admin.js?v=20261218_v31"></script>
 </body>
 </html>
