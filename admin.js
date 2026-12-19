@@ -121,7 +121,7 @@
 
   function getPricingContext(overrides = null) {
     const cfg = state.config || {};
-    const bcvUsd = Number((overrides && overrides.rateBCV) || cfg.rateBCV || 939.56);
+    const bcvUsd = Number((overrides && overrides.rateBCV) || cfg.rateBCV || 947.40);
     const bcvEur = Number((overrides && overrides.rateBCVEuro) || cfg.rateBCVEuro || 0);
     const binance = Number((overrides && overrides.rateBinance) || cfg.rateBinance || 0);
     const fixedRate = Number((overrides && overrides.tasaFijaTienda !== undefined) ? overrides.tasaFijaTienda : (cfg.tasaFijaTienda || 0));
@@ -207,8 +207,16 @@
     const cUsdFoot = document.getElementById('cfg-ref-bcv-foot');
     if (cUsdFoot) {
       const fv = state.config && state.config.bcvFechaValor ? formatDateVE(state.config.bcvFechaValor) : '';
-      const src = (state.config && state.config.bcvSource === 'bcv.org.ve') ? 'bcv.org.ve directo' : 'BCV oficial';
+      const src = (state.config && state.config.bcvSource === 'bcv.org.ve') ? 'BCV publicado' : 'BCV oficial del día';
       cUsdFoot.textContent = fv ? `${src} · Fecha valor: ${fv}` : 'Tasa oficial mostrada al cliente';
+    }
+    const dUsdChip = document.getElementById('dash-ref-bcv-usd');
+    if (dUsdChip && state.config && state.config.bcvFechaValor) {
+      dUsdChip.title = `BCV Oficial · Fecha valor: ${formatDateVE(state.config.bcvFechaValor)}`;
+    }
+    const pillElTip = document.getElementById('topbar-bcv-pill');
+    if (pillElTip && state.config && state.config.bcvFechaValor) {
+      pillElTip.title = `Tasa oficial BCV · Fecha valor: ${formatDateVE(state.config.bcvFechaValor)} (clic para actualizar)`;
     }
     const cEur = document.getElementById('cfg-ref-bcv-eur');
     if (cEur) cEur.textContent = fmt(ctx.bcvEur);
@@ -1089,12 +1097,16 @@
       }
       if (res.data.config && typeof res.data.config === 'object') {
         const cc = res.data.config;
+        const prevBcvSyncMode = state.config.bcvSyncMode || 'bcv_direct';
         if (cc.pricingMode) state.config.pricingMode = String(cc.pricingMode);
         if (cc.tasaFijaTienda !== undefined && cc.tasaFijaTienda !== '') {
           state.config.tasaFijaTienda = Math.max(0, Number(cc.tasaFijaTienda) || 0);
         }
         if (cc.priceRoundingMode) state.config.priceRoundingMode = String(cc.priceRoundingMode);
         if (cc.bcvSyncMode) state.config.bcvSyncMode = String(cc.bcvSyncMode);
+        if ((state.config.bcvSyncMode || 'bcv_direct') !== prevBcvSyncMode) {
+          setTimeout(() => fetchLiveBcvRateAdmin(false), 50);
+        }
         if (cc.ABOUT_SPACE_PHOTO_URL !== undefined) state.config.aboutSpacePhotoUrl = String(cc.ABOUT_SPACE_PHOTO_URL || '').trim();
         if (cc.ABOUT_SPACE_PHOTO_CAPTION !== undefined) state.config.aboutSpacePhotoCaption = String(cc.ABOUT_SPACE_PHOTO_CAPTION || '').trim();
         if (Number(cc.rateBCVEuro) > 0 && !state.config.rateBCVEuro) state.config.rateBCVEuro = Number(cc.rateBCVEuro);
@@ -5316,9 +5328,8 @@
     if (btnSaveComm) {
       btnSaveComm.addEventListener('click', () => {
         const newRate = Number(document.getElementById('cfg-rate-bcv').value);
-        if (newRate > 0) {
+        if (newRate > 0 && Math.abs(newRate - Number(state.config.rateBCV || 0)) > 0.02) {
           state.config.rateBCV = newRate;
-          state.config.isManualRate = true;
           const topRateEl = document.getElementById('topbar-bcv-rate');
           if (topRateEl) topRateEl.textContent = `Bs. ${newRate.toFixed(2)}`;
         }
@@ -5808,6 +5819,25 @@
     }
   }
 
+  function pickLatestHistoricRateAdmin(arr) {
+    if (!Array.isArray(arr) || arr.length === 0) return null;
+    let best = null;
+    let bestFecha = '';
+    for (let i = 0; i < arr.length; i++) {
+      const item = arr[i];
+      if (!item || typeof item !== 'object') continue;
+      const avg = Number(item.promedio || item.venta || item.compra || 0);
+      const fecha = String(item.fecha || '').slice(0, 10);
+      if (avg > 0 && /^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+        if (!best || fecha >= bestFecha) {
+          best = { promedio: avg, fecha };
+          bestFecha = fecha;
+        }
+      }
+    }
+    return best;
+  }
+
   // =========================================================================
   // CONSULTA EN TIEMPO REAL TASAS REFERENCIALES (BCV $, BCV € Y BINANCE)
   // Igual que Rectificadora Renacer: JAMÁS sobrescribe tasaFijaTienda
@@ -5819,17 +5849,44 @@
 
     try {
       const bcvSyncMode = (state.config && state.config.bcvSyncMode) || 'bcv_direct';
-      const sheetsUrl = (state.config && state.config.sheetsApiUrl) || DEFAULT_SHEETS_URL;
-      const bcvDirectPromise = (bcvSyncMode !== 'fecha_valor' && sheetsUrl && sheetsUrl.includes('script.google.com'))
-        ? fetch(`${sheetsUrl}${sheetsUrl.includes('?') ? '&' : '?'}action=get_bcv_live${showFeedback ? '&force=1' : ''}&_ts=${Date.now()}`).then(r => r.ok ? r.json() : null).catch(() => null)
-        : Promise.resolve(null);
+      const usePublishedNext = bcvSyncMode !== 'fecha_valor';
+      const noCache = { cache: "no-cache" };
 
-      const [bcvDirectRes, usdRes, eurRes, parRes] = await Promise.allSettled([
-        bcvDirectPromise,
-        fetch("https://ve.dolarapi.com/v1/dolares/oficial", { cache: "no-cache" }),
-        fetch("https://ve.dolarapi.com/v1/euros/oficial", { cache: "no-cache" }),
-        fetch("https://ve.dolarapi.com/v1/dolares/paralelo", { cache: "no-cache" })
+      const [histUsdRes, histEurRes, usdRes, eurRes, parRes] = await Promise.allSettled([
+        usePublishedNext ? fetch("https://ve.dolarapi.com/v1/historicos/dolares/oficial", noCache) : Promise.resolve(null),
+        usePublishedNext ? fetch("https://ve.dolarapi.com/v1/historicos/euros/oficial", noCache) : Promise.resolve(null),
+        fetch("https://ve.dolarapi.com/v1/dolares/oficial", noCache),
+        fetch("https://ve.dolarapi.com/v1/euros/oficial", noCache),
+        fetch("https://ve.dolarapi.com/v1/dolares/paralelo", noCache)
       ]);
+
+      let histUsd = null;
+      if (histUsdRes.status === 'fulfilled' && histUsdRes.value && histUsdRes.value.ok) {
+        try { histUsd = pickLatestHistoricRateAdmin(await histUsdRes.value.json()); } catch (e) {}
+      }
+
+      let curUsd = null;
+      if (usdRes.status === 'fulfilled' && usdRes.value && usdRes.value.ok) {
+        try {
+          const d = await usdRes.value.json();
+          const avg = Number(d.promedio || d.venta || d.compra || 0);
+          if (avg > 0) curUsd = { promedio: avg, fecha: String(d.fechaActualizacion || '').slice(0, 10) };
+        } catch (e) {}
+      }
+
+      let histEur = null;
+      if (histEurRes.status === 'fulfilled' && histEurRes.value && histEurRes.value.ok) {
+        try { histEur = pickLatestHistoricRateAdmin(await histEurRes.value.json()); } catch (e) {}
+      }
+
+      let curEur = null;
+      if (eurRes.status === 'fulfilled' && eurRes.value && eurRes.value.ok) {
+        try {
+          const d = await eurRes.value.json();
+          const avg = Number(d.promedio || d.venta || d.compra || 0);
+          if (avg > 0) curEur = { promedio: avg, fecha: String(d.fechaActualizacion || '').slice(0, 10) };
+        } catch (e) {}
+      }
 
       let usdVal = 0;
       let eurVal = 0;
@@ -5837,29 +5894,23 @@
       let fechaValor = '';
       let bcvSource = 'dolarapi';
 
-      if (bcvDirectRes.status === 'fulfilled' && bcvDirectRes.value && bcvDirectRes.value.success && bcvDirectRes.value.data) {
-        const bd = bcvDirectRes.value.data;
-        if (Number(bd.usd) > 0) {
-          usdVal = Number(bd.usd);
-          bcvSource = bd.source || 'bcv.org.ve';
-        }
-        if (Number(bd.eur) > 0) eurVal = Number(bd.eur);
-        if (bd.fechaValor) fechaValor = String(bd.fechaValor);
+      if (usePublishedNext && histUsd && (!curUsd || !curUsd.fecha || histUsd.fecha >= curUsd.fecha)) {
+        usdVal = histUsd.promedio;
+        fechaValor = histUsd.fecha;
+        bcvSource = 'bcv.org.ve';
+      } else if (curUsd) {
+        usdVal = curUsd.promedio;
+        fechaValor = curUsd.fecha;
+        bcvSource = 'dolarapi';
+      } else if (histUsd) {
+        usdVal = histUsd.promedio;
+        fechaValor = histUsd.fecha;
+        bcvSource = 'bcv.org.ve';
       }
 
-      if (usdVal <= 0 && usdRes.status === 'fulfilled' && usdRes.value && usdRes.value.ok) {
-        try {
-          const d = await usdRes.value.json();
-          const avg = Number(d.promedio || d.venta || d.compra || 0);
-          if (avg > 0) {
-            usdVal = avg;
-            if (!fechaValor && d.fechaActualizacion) fechaValor = String(d.fechaActualizacion).slice(0, 10);
-          }
-        } catch (e) {}
-      }
       if (usdVal <= 0) {
         try {
-          const fb = await fetch("https://open.er-api.com/v6/latest/USD", { cache: "no-cache" });
+          const fb = await fetch("https://open.er-api.com/v6/latest/USD", noCache);
           if (fb.ok) {
             const fd = await fb.json();
             if (fd && fd.rates && Number(fd.rates.VES) > 0) usdVal = Number(fd.rates.VES);
@@ -5867,16 +5918,17 @@
         } catch (e) {}
       }
 
-      if (eurVal <= 0 && eurRes.status === 'fulfilled' && eurRes.value && eurRes.value.ok) {
-        try {
-          const d = await eurRes.value.json();
-          const avg = Number(d.promedio || d.venta || d.compra || 0);
-          if (avg > 0) eurVal = avg;
-        } catch (e) {}
+      if (usePublishedNext && histEur && (!curEur || !curEur.fecha || histEur.fecha >= curEur.fecha)) {
+        eurVal = histEur.promedio;
+      } else if (curEur) {
+        eurVal = curEur.promedio;
+      } else if (histEur) {
+        eurVal = histEur.promedio;
       }
+
       if (eurVal <= 0) {
         try {
-          const fb = await fetch("https://open.er-api.com/v6/latest/EUR", { cache: "no-cache" });
+          const fb = await fetch("https://open.er-api.com/v6/latest/EUR", noCache);
           if (fb.ok) {
             const fd = await fb.json();
             if (fd && fd.rates && Number(fd.rates.VES) > 0) eurVal = Number(fd.rates.VES);
@@ -5893,10 +5945,11 @@
       }
 
       let updatedAny = false;
-      if (usdVal > 0 && !state.config.isManualRate) {
+      if (usdVal > 0) {
         state.config.rateBCV = Number(usdVal.toFixed(4));
         state.config.bcvFechaValor = fechaValor;
         state.config.bcvSource = bcvSource;
+        state.config.isManualRate = false;
         updatedAny = true;
       }
       if (eurVal > 0) {
@@ -5915,7 +5968,7 @@
         saveState();
       }
 
-      const activeBcv = Number(state.config.rateBCV || 939.56);
+      const activeBcv = Number(state.config.rateBCV || 947.40);
       if (topRateEl) topRateEl.textContent = `Bs. ${activeBcv.toFixed(2)}`;
       const cfgRateInput = document.getElementById('cfg-rate-bcv');
       if (cfgRateInput) cfgRateInput.value = activeBcv.toFixed(2);
@@ -5930,17 +5983,18 @@
 
       if (showFeedback) {
         const ctx = getPricingContext();
+        const fvNote = fechaValor ? ` · Fecha valor ${formatDateVE(fechaValor)}` : '';
         const fixedNote = (ctx.mode === 'manual' && ctx.fixedRate > 0)
           ? ` · Tu tasa fija sigue intacta (${formatBsVE(ctx.fixedRate)})`
           : '';
-        showToast(`Referencias: BCV $ ${activeBcv.toFixed(2)} | BCV € ${Number(state.config.rateBCVEuro || 0).toFixed(2)} | Binance ${Number(state.config.rateBinance || 0).toFixed(2)}${fixedNote}`, 'success');
+        showToast(`Referencias: BCV $ ${activeBcv.toFixed(2)} | BCV € ${Number(state.config.rateBCVEuro || 0).toFixed(2)} | Binance ${Number(state.config.rateBinance || 0).toFixed(2)}${fvNote}${fixedNote}`, 'success');
       }
       return;
     } catch (err) {
       console.warn("Tasas referenciales desde caché local:", err.message);
     }
 
-    const fallbackRate = Number(state.config.rateBCV || 939.56);
+    const fallbackRate = Number(state.config.rateBCV || 947.40);
     if (topRateEl) topRateEl.textContent = `Bs. ${fallbackRate.toFixed(2)}`;
     if (pillEl) pillEl.style.opacity = '1';
     renderRatesReferenceUI();
