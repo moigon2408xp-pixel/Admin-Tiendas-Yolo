@@ -1,10 +1,10 @@
 /**
  * ============================================================================
- * TIENDAS YOLO® ADMINISTRADOR — SERVICE WORKER INDEPENDIENTE (PWA v32)
+ * TIENDAS YOLO® ADMINISTRADOR — SERVICE WORKER INDEPENDIENTE (PWA v35)
  * ============================================================================
  */
 
-const CACHE_NAME = 'tiendas-yolo-admin-cache-v32';
+const CACHE_NAME = 'tiendas-yolo-admin-cache-v35';
 const STATIC_ASSETS = [
   './',
   './index.html',
