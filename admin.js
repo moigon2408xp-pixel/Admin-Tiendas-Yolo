@@ -2033,16 +2033,56 @@
 
     tbody.querySelectorAll('[data-action="delete-product"]').forEach(btn => {
       btn.addEventListener('click', () => {
-        const prod = state.products.find(p => p.id === btn.dataset.id);
-        if (prod && confirm(`¿Estás segura de eliminar permanentemente "${prod.nombre}" del catálogo?`)) {
-          state.products = state.products.filter(p => p.id !== btn.dataset.id);
-          saveState();
-          renderInventoryTable(query);
-          renderAdminDashboard();
-          showToast(`🗑️ Insumo "${prod.nombre}" eliminado del inventario`, "info");
-        }
+        deleteProductFromCloudAdmin(btn.dataset.id, btn, query);
       });
     });
+  }
+
+  // Eliminación unificada de insumo verificada en la nube (fila de Inventario + modal de edición)
+  async function deleteProductFromCloudAdmin(prodId, triggerBtn = null, filterQuery = '') {
+    const prod = state.products.find(p => p.id === prodId);
+    if (!prod) return false;
+    if (!confirm(`¿Estás segura de eliminar permanentemente "${prod.nombre}" del catálogo y de la nube? También se eliminarán sus fotos en Google Drive.`)) {
+      return false;
+    }
+
+    const prevHtml = triggerBtn ? triggerBtn.innerHTML : '';
+    const prevDisabled = triggerBtn ? triggerBtn.disabled : false;
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = triggerBtn.id === 'btn-delete-product-admin' ? '⏳ Eliminando...' : '⏳';
+    }
+
+    showToast(`☁️ Eliminando "${prod.nombre}" de la nube...`, 'info');
+    try {
+      const res = await syncWithSheets('delete_product', { id: prodId }, true);
+      if (res && res.success) {
+        state.products = state.products.filter(p => p.id !== prodId);
+        saveState();
+        syncGalleriesFallbackAdmin();
+        const modal = document.getElementById('modal-product-entry');
+        if (modal) modal.style.display = 'none';
+        renderInventoryTable(filterQuery);
+        renderAdminDashboard();
+        renderSalesModule();
+        if (res.data && res.data.deleted === false) {
+          await syncCatalogFromCloudAdmin(true);
+          showToast(`✅ Catálogo sincronizado con la nube ("${prod.nombre}" ya no estaba activo).`, 'success');
+        } else {
+          showToast(`☁️ "${prod.nombre}" y sus fotos fueron eliminados permanentemente de la nube y del catálogo.`, 'success');
+        }
+        return true;
+      }
+
+      const errMsg = (res && res.error) ? res.error : 'sin conexión';
+      showToast(`❌ No se pudo eliminar "${prod.nombre}" en la nube (${errMsg}). Verifica tu internet e intenta de nuevo.`, 'error');
+      return false;
+    } finally {
+      if (triggerBtn && document.body.contains(triggerBtn)) {
+        triggerBtn.disabled = prevDisabled;
+        triggerBtn.innerHTML = prevHtml;
+      }
+    }
   }
 
   // CLIENTES (CRM)
@@ -2144,7 +2184,7 @@
         const targetId = btn.dataset.id;
         if (confirm('¿Deseas eliminar a esta clienta del CRM permanentemente?')) {
           state.clients = state.clients.filter(c => (c.id || c.telefono) !== targetId);
-          saveData();
+          saveState();
           showToast('Clienta eliminada con éxito del CRM', 'info');
           renderClientsGrid();
         }
@@ -4302,20 +4342,8 @@
     if (btnDelProdAdmin) {
       btnDelProdAdmin.addEventListener('click', async () => {
         const prodId = document.getElementById('prod-id').value;
-        const prod = state.products.find(p => p.id === prodId);
-        if (!prod) return;
-        if (!confirm(`¿Seguro que deseas eliminar "${prod.nombre}"? También se eliminará su foto en Google Drive.`)) return;
-        state.products = state.products.filter(p => p.id !== prodId);
-        saveState();
-        renderInventoryTable();
-        syncGalleriesFallbackAdmin();
-        document.getElementById('modal-product-entry').style.display = 'none';
-        const res = await syncWithSheets('delete_product', { id: prodId });
-        if (res && res.success) {
-          showToast('☁️ Insumo y fotos eliminados de la nube.', 'success');
-        } else {
-          showToast('🗑️ Insumo eliminado localmente.', 'info');
-        }
+        const searchEl = document.getElementById('inv-search-input');
+        await deleteProductFromCloudAdmin(prodId, btnDelProdAdmin, searchEl ? searchEl.value : '');
       });
     }
 
