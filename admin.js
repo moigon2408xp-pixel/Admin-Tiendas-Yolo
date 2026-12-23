@@ -216,6 +216,27 @@
     return delUsd > 0 || !!(order.deliveryCoords && parseCoordinatesString(order.deliveryCoords));
   }
 
+  function getSafeOrderItems(order) {
+    if (!order) return [];
+    if (Array.isArray(order.items)) return order.items;
+    if (typeof order.items === 'string' && order.items.trim()) {
+      const parsed = parseItemsSummaryFromSheet(order.items);
+      order.items = parsed;
+      return parsed;
+    }
+    if (typeof order.Items_Detalle === 'string' && order.Items_Detalle.trim()) {
+      const parsed = parseItemsSummaryFromSheet(order.Items_Detalle);
+      order.items = parsed;
+      return parsed;
+    }
+    if (typeof order.itemsResumen === 'string' && order.itemsResumen.trim()) {
+      const parsed = parseItemsSummaryFromSheet(order.itemsResumen);
+      order.items = parsed;
+      return parsed;
+    }
+    return [];
+  }
+
   function getOrderDeliveryUSD(order) {
     if (!order) return 0;
     return Math.max(0, Number(order.costoDeliveryUSD !== undefined ? order.costoDeliveryUSD : (order.deliveryUSD || 0)) || 0);
@@ -439,7 +460,7 @@
       `${cobroLine}\n` +
       `${order.notas ? `📝 *Nota:* ${order.notas}\n` : ''}` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
-      `📦 *Paquete:* ${(order.items || []).map(i => `${i.qty || i.quantity || 1}x ${i.nombre}${i.tono ? ' (' + i.tono + ')' : ''}`).join(', ') || 'Insumos Tiendas Yolo'}`;
+      `📦 *Paquete:* ${getSafeOrderItems(order).map(i => `${i.qty || i.quantity || 1}x ${i.nombre}${i.tono ? ' (' + i.tono + ')' : ''}`).join(', ') || 'Insumos Tiendas Yolo'}`;
 
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
   }
@@ -997,12 +1018,20 @@
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored);
-        state.products = parsed.products || [];
-        state.orders = parsed.orders || [];
-        state.quotes = parsed.quotes || [];
-        state.finances = parsed.finances || [];
-        state.clients = parsed.clients || [];
-        state.config = parsed.config || {};
+        state.products = Array.isArray(parsed.products) ? parsed.products : [];
+        state.orders = (Array.isArray(parsed.orders) ? parsed.orders : [])
+          .map(o => {
+            try { return normalizeSheetOrder(o); } catch (_) { return null; }
+          })
+          .filter(Boolean);
+        state.quotes = Array.isArray(parsed.quotes) ? parsed.quotes : [];
+        state.finances = (Array.isArray(parsed.finances) ? parsed.finances : [])
+          .map(f => {
+            try { return normalizeSheetFinance(f); } catch (_) { return null; }
+          })
+          .filter(Boolean);
+        state.clients = Array.isArray(parsed.clients) ? parsed.clients : [];
+        state.config = (parsed.config && typeof parsed.config === 'object') ? parsed.config : {};
       }
     } catch (e) {
       console.error("Error al cargar datos en admin:", e);
@@ -1097,7 +1126,11 @@
       saveState();
     }
 
-    reconcileDeliveredOrdersFinances(false);
+    try {
+      reconcileDeliveredOrdersFinances(false);
+    } catch (err) {
+      console.error('Error al conciliar finanzas al iniciar:', err);
+    }
     updateCloudIndicator();
   }
 
@@ -1258,7 +1291,13 @@
       canal = 'Tienda Web';
     }
 
-    const items = Array.isArray(r.items) ? r.items : parseItemsSummaryFromSheet(r.Items_Detalle || r.itemsResumen || '');
+    const items = Array.isArray(r.items)
+      ? r.items
+      : parseItemsSummaryFromSheet(
+          (typeof r.items === 'string' && r.items.trim())
+            ? r.items
+            : (r.Items_Detalle || r.itemsResumen || '')
+        );
     const deliveryUSD = Number(r.Delivery_USD !== undefined ? r.Delivery_USD : (r.costoDeliveryUSD !== undefined ? r.costoDeliveryUSD : (r.deliveryUSD || 0)));
     const descuentoUSD = Number(r.Descuento_USD !== undefined ? r.Descuento_USD : (r.descuentoUSD || 0));
     const totalUSD = Number(r.Total_USD !== undefined ? r.Total_USD : (r.totalUSD || 0));
@@ -1599,7 +1638,7 @@
       : getLocalDateISO();
     const canal = order.canalVenta || (order.origen === 'directa' ? 'WhatsApp' : 'Tienda Web');
     const prefix = order.origen === 'directa' ? 'Venta Directa' : 'Pedido Web';
-    const itemsShort = (order.items || [])
+    const itemsShort = getSafeOrderItems(order)
       .map(i => `${i.qty || i.quantity || 1}x ${i.nombre}${i.tono ? ' (' + i.tono + ')' : ''}`)
       .join(', ') || 'Insumos Tiendas Yolo';
     const delSuffix = delUsd > 0 ? ` + Delivery ($${delUsd.toFixed(2)})` : '';
@@ -1715,7 +1754,7 @@
     if (typeof sale.costoTotalUSD === 'number' && !isNaN(sale.costoTotalUSD) && sale.costoTotalUSD > 0) {
       return sale.costoTotalUSD;
     }
-    return (sale.items || []).reduce((sum, it) => {
+    return getSafeOrderItems(sale).reduce((sum, it) => {
       const qty = Number(it.qty || it.quantity || 1);
       let unitCost = Number(it.costo || it.costoUSD || 0);
       if (!unitCost && it.id) {
@@ -2003,7 +2042,7 @@
 
           <div class="admin-order-body">
             <div class="order-items-compact">
-              <strong>Insumos:</strong> ${order.items ? order.items.map(i => `${i.qty || i.quantity || 1}x ${escapeHtmlAdmin(i.nombre)}${i.tono ? ` (${escapeHtmlAdmin(i.tono)})` : ''}`).join(', ') : 'Insumos de uñas'}
+              <strong>Insumos:</strong> ${getSafeOrderItems(order).length > 0 ? getSafeOrderItems(order).map(i => `${i.qty || i.quantity || 1}x ${escapeHtmlAdmin(i.nombre)}${i.tono ? ` (${escapeHtmlAdmin(i.tono)})` : ''}`).join(', ') : 'Insumos de uñas'}
             </div>
             ${showBreakdown ? `
               <div class="order-breakdown-line">
@@ -2083,7 +2122,7 @@
           // Ajustar stock si pasa a Cancelado o se reactiva desde Cancelado
           const stockUpdates = [];
           if (!wasVoided && nowVoided) {
-            (order.items || []).forEach(it => {
+            getSafeOrderItems(order).forEach(it => {
               if (it.id) {
                 const prod = (state.products || []).find(p => p.id === it.id);
                 if (prod) {
@@ -2093,7 +2132,7 @@
               }
             });
           } else if (wasVoided && !nowVoided) {
-            (order.items || []).forEach(it => {
+            getSafeOrderItems(order).forEach(it => {
               if (it.id) {
                 const prod = (state.products || []).find(p => p.id === it.id);
                 if (prod) {
@@ -3040,7 +3079,7 @@
 
     if (query) {
       filtered = filtered.filter(o => {
-        const itemsTxt = (o.items || []).map(i => `${i.nombre || ''} ${i.tono || ''}`).join(' ').toLowerCase();
+        const itemsTxt = getSafeOrderItems(o).map(i => `${i.nombre || ''} ${i.tono || ''}`).join(' ').toLowerCase();
         return (
           String(o.id || '').toLowerCase().includes(query) ||
           String(o.cliente || '').toLowerCase().includes(query) ||
@@ -3091,7 +3130,7 @@
     const totalDelBs = totalDelUSD * rate;
     const totalMerchUSD = activeFiltered.reduce((s, o) => s + computeSaleMerchandiseUSD(o), 0);
     const totalUnits = activeFiltered.reduce((s, o) => {
-      const units = (o.items || []).reduce((u, it) => u + Number(it.qty || it.quantity || 1), 0);
+      const units = getSafeOrderItems(o).reduce((u, it) => u + Number(it.qty || it.quantity || 1), 0);
       return s + (units || 1);
     }, 0);
     const totalCostUSD = activeFiltered.reduce((s, o) => s + computeSaleCostUSD(o), 0);
@@ -3179,7 +3218,7 @@
       const saleProfit = merchUsd - saleCost;
       const phoneErr = !!sale.telefonoError || isSheetFormulaError(sale.telefono);
       const cleanTel = cleanSheetText(sale.telefono);
-      const itemsHtml = (sale.items || []).map(it => {
+      const itemsHtml = getSafeOrderItems(sale).map(it => {
         const q = Number(it.qty || it.quantity || 1);
         const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
         const tono = it.tono ? ` <em>(${escapeHtmlAdmin(it.tono)})</em>` : '';
@@ -3236,7 +3275,7 @@
       const saleProfit = merchUsd - computeSaleCostUSD(sale);
       const phoneErr = !!sale.telefonoError || isSheetFormulaError(sale.telefono);
       const cleanTel = cleanSheetText(sale.telefono);
-      const itemsHtml = (sale.items || []).map(it => {
+      const itemsHtml = getSafeOrderItems(sale).map(it => {
         const q = Number(it.qty || it.quantity || 1);
         const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
         const tono = it.tono ? ` (${escapeHtmlAdmin(it.tono)})` : '';
@@ -3315,7 +3354,7 @@
     const delUsd = getOrderDeliveryUSD(sale);
     const descUsd = Number(sale.descuentoUSD || 0);
     const subUsd = Number(sale.subtotalUSD !== undefined ? sale.subtotalUSD : Math.max(0, totalUsd - delUsd + descUsd));
-    const lines = (sale.items || []).map(it => {
+    const lines = getSafeOrderItems(sale).map(it => {
       const q = Number(it.qty || it.quantity || 1);
       const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
       const lineBs = q * p * rate;
@@ -3364,7 +3403,7 @@
 
     // Devolver stock al inventario
     const stockUpdates = [];
-    (sale.items || []).forEach(it => {
+    getSafeOrderItems(sale).forEach(it => {
       if (it.id) {
         const prod = (state.products || []).find(p => p.id === it.id);
         if (prod) {
@@ -3413,8 +3452,8 @@
     const rows = [
       ['Folio', 'Fecha', 'Canal', 'Clienta', 'Telefono', 'Productos', 'Unidades', 'Metodo_Pago', 'Referencia', 'Total_Ref_USD', 'Total_Bs', 'Costo_Est_USD', 'Ganancia_Est_USD', 'Estado']
     ].concat(activeOnly.map(o => {
-      const units = (o.items || []).reduce((u, it) => u + Number(it.qty || it.quantity || 1), 0) || 1;
-      const itemsStr = (o.items || []).map(it => `${it.qty || it.quantity || 1}x ${it.nombre}${it.tono ? ' (' + it.tono + ')' : ''}`).join('; ');
+      const units = getSafeOrderItems(o).reduce((u, it) => u + Number(it.qty || it.quantity || 1), 0) || 1;
+      const itemsStr = getSafeOrderItems(o).map(it => `${it.qty || it.quantity || 1}x ${it.nombre}${it.tono ? ' (' + it.tono + ')' : ''}`).join('; ');
       const cost = computeSaleCostUSD(o);
       const total = Number(o.totalUSD || 0);
       return [
@@ -3798,7 +3837,7 @@
       if (document.getElementById('ds-notes')) document.getElementById('ds-notes').value = cleanNote;
 
       // Cargar ítems
-      currentSaleItems = (editingOrder.items || []).map(it => {
+      currentSaleItems = getSafeOrderItems(editingOrder).map(it => {
         let matchedProd = it.id ? (state.products || []).find(p => p.id === it.id) : null;
         if (!matchedProd && it.nombre) {
           matchedProd = (state.products || []).find(p => p.nombre && it.nombre.toLowerCase().includes(p.nombre.toLowerCase()));
@@ -3993,7 +4032,7 @@
     const nowVoided = String(orderStatus).toLowerCase() === 'cancelado' || String(orderStatus).toLowerCase() === 'anulada';
     const oldQtyByProd = {};
     if (isEditing && dsOriginalOrderSnapshot && !isSaleVoided(dsOriginalOrderSnapshot)) {
-      (dsOriginalOrderSnapshot.items || []).forEach(it => {
+      getSafeOrderItems(dsOriginalOrderSnapshot).forEach(it => {
         if (it.id) oldQtyByProd[it.id] = (oldQtyByProd[it.id] || 0) + Number(it.qty || it.quantity || 1);
       });
     }
@@ -7141,16 +7180,16 @@
     }
   }
 
-  // Arranque e inicialización
+  // Arranque e inicialización (blindado: un dato viejo en caché jamás bloquea pestañas ni UI)
   document.addEventListener('DOMContentLoaded', () => {
-    loadState();
-    checkAuthentication();
-    setupEventListeners();
-    initPhotoCropperAdmin();
-    initAdminProfileSwitcher();
-    fetchLiveBcvRateAdmin(false);
-    renderAllAdminModules();
-    syncCatalogFromCloudAdmin(true);
+    try { loadState(); } catch (e) { console.error('[Admin] Error en loadState:', e); }
+    try { checkAuthentication(); } catch (e) { console.error('[Admin] Error en checkAuthentication:', e); }
+    try { setupEventListeners(); } catch (e) { console.error('[Admin] Error en setupEventListeners:', e); }
+    try { initPhotoCropperAdmin(); } catch (e) { console.error('[Admin] Error en initPhotoCropperAdmin:', e); }
+    try { initAdminProfileSwitcher(); } catch (e) { console.error('[Admin] Error en initAdminProfileSwitcher:', e); }
+    try { fetchLiveBcvRateAdmin(false); } catch (e) { console.error('[Admin] Error en fetchLiveBcvRateAdmin:', e); }
+    try { renderAllAdminModules(); } catch (e) { console.error('[Admin] Error en renderAllAdminModules:', e); }
+    try { syncCatalogFromCloudAdmin(true); } catch (e) { console.error('[Admin] Error en syncCatalogFromCloudAdmin:', e); }
 
     // Actualización de tasa BCV periódica cada 30 min
     setInterval(() => fetchLiveBcvRateAdmin(false), 30 * 60 * 1000);
