@@ -7384,3 +7384,324 @@ body.theme-dark .btn-add-cart-primary.btn-sold-out-pill:hover {
     );
   }
 }
+
+/* ============================================================================
+   TIENDAS YOLO® v37 — EDITOR DE FACTURAS, DELIVERY GPS, MAPA YUMMY & RUTAS
+   ============================================================================ */
+.phone-fix-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #b45309;
+  background: #fef3c7;
+  border: 1px solid #fcd34d;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+body.theme-dark .phone-fix-badge {
+  color: #fde68a;
+  background: rgba(217, 119, 6, 0.22);
+  border-color: rgba(251, 191, 36, 0.4);
+}
+
+.delivery-mode-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.delivery-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-light);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-weight: 700;
+  font-size: 0.84rem;
+  cursor: pointer;
+  transition: all 0.18s ease;
+  text-align: center;
+}
+
+.delivery-mode-btn:hover {
+  border-color: var(--ty-primary);
+  color: var(--ty-primary);
+}
+
+.delivery-mode-btn.active {
+  background: linear-gradient(135deg, #e7c2d3, #d585ac);
+  border-color: #cb5b95;
+  color: #471431;
+  box-shadow: 0 3px 10px rgba(203, 91, 149, 0.28);
+}
+
+body.theme-dark .delivery-mode-btn.active {
+  background: linear-gradient(135deg, #862c5b, #b0467c);
+  color: #fff;
+  border-color: #e7c2d3;
+}
+
+.ds-delivery-box {
+  background: var(--bg-subtle);
+  border: 1.5px solid var(--border-rose);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ds-gps-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+
+.ds-gps-row input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.ds-yummy-map,
+.route-viewer-map {
+  width: 100%;
+  height: 220px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-rose);
+  overflow: hidden;
+  background: linear-gradient(135deg, #fdf6f9, #f7e6ef);
+  position: relative;
+  z-index: 1;
+}
+
+.route-viewer-map {
+  height: 280px;
+}
+
+.ds-map-offline-fallback {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  gap: 6px;
+}
+
+.ds-gps-badge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(203, 91, 149, 0.12);
+  border: 1px solid rgba(203, 91, 149, 0.3);
+  color: var(--ty-primary-dark);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+body.theme-dark .ds-gps-badge {
+  background: rgba(203, 91, 149, 0.22);
+  color: #fce7f3;
+}
+
+.ds-item-edit-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+}
+
+.ds-item-edit-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.ds-inline-input {
+  width: 66px;
+  padding: 3px 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  border: 1px solid var(--border-rose);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-main);
+  text-align: center;
+}
+
+.ds-inline-input.qty-inp {
+  width: 52px;
+}
+
+.ds-invoice-breakdown {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px dashed rgba(158, 60, 113, 0.35);
+  font-size: 0.82rem;
+}
+
+.ds-breakdown-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: #5c2142;
+  font-weight: 600;
+}
+
+body.theme-dark .ds-breakdown-row {
+  color: #f3d0e3;
+}
+
+.ds-ref-cuadre-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #065f46;
+  background: #d1fae5;
+  border: 1px solid #6ee7b7;
+  padding: 2px 9px;
+  border-radius: 999px;
+  margin-top: 4px;
+}
+
+body.theme-dark .ds-ref-cuadre-pill {
+  color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.order-delivery-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+  margin-left: 4px;
+}
+
+.order-delivery-pill.is-pickup {
+  background: #f3e8ff;
+  color: #6b21a8;
+  border-color: #d8b4fe;
+}
+
+.order-breakdown-line {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-rose);
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.btn-motorizado {
+  background: linear-gradient(135deg, #059669, #10b981);
+  color: #ffffff;
+  border: none;
+  border-radius: var(--radius-pill);
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.btn-motorizado:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(16, 185, 129, 0.35);
+}
+
+.btn-route-view {
+  background: rgba(158, 60, 113, 0.12);
+  color: var(--ty-primary-dark);
+  border: 1px solid var(--border-rose);
+  border-radius: var(--radius-pill);
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+body.theme-dark .btn-route-view {
+  color: #fce7f3;
+  background: rgba(203, 91, 149, 0.25);
+}
+
+.ty-map-pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  font-size: 16px;
+  box-shadow: 0 3px 10px rgba(71, 20, 49, 0.38);
+  border: 2.5px solid #ffffff;
+}
+
+.ty-map-pin.pin-store {
+  background: linear-gradient(135deg, #9e3c71, #cb5b95);
+  color: #ffffff;
+}
+
+.ty-map-pin.pin-dest {
+  background: linear-gradient(135deg, #059669, #10b981);
+  color: #ffffff;
+}
+
+@media (max-width: 640px) {
+  .delivery-mode-toggle {
+    grid-template-columns: 1fr;
+  }
+  .ds-yummy-map {
+    height: 195px;
+  }
+  .route-viewer-map {
+    height: 230px;
+  }
+}
