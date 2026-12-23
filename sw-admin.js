@@ -4,7 +4,7 @@
  * ============================================================================
  */
 
-const CACHE_NAME = 'tiendas-yolo-admin-cache-v37';
+const CACHE_NAME = 'tiendas-yolo-admin-cache-v37.1';
 const STATIC_ASSETS = [
   './',
   './index.html',
