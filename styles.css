@@ -1225,7 +1225,33 @@ body.theme-dark .product-image-container {
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.price-bs-primary,
+.product-price-row .price-bs-primary {
+  font-size: clamp(1.06rem, 1.35vw, 1.26rem);
+  font-weight: 800;
+  color: var(--ty-primary);
+  letter-spacing: -0.02em;
+  line-height: 1.18;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.price-usd-ref,
+.product-price-row .price-usd-ref {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
 
 .price-usd-group {
@@ -1253,9 +1279,16 @@ body.theme-dark .product-image-container {
   text-transform: uppercase;
 }
 
+body.theme-dark .price-bs-primary,
+body.theme-dark .product-price-row .price-bs-primary,
 body.theme-dark .price-usd,
 body.theme-dark .product-price-row .price-usd {
   color: var(--ty-rose-gold-light);
+}
+
+body.theme-dark .price-usd-ref,
+body.theme-dark .product-price-row .price-usd-ref {
+  color: var(--text-secondary);
 }
 
 body.theme-dark .price-bcv-tag {
@@ -2097,16 +2130,29 @@ body.theme-dark .styled-table th {
   text-align: right;
 }
 
+.total-bs-primary,
 .total-usd {
   display: block;
-  font-size: 1.45rem;
+  font-size: 1.38rem;
+  font-weight: 800;
   color: var(--ty-primary);
-  line-height: 1.1;
+  line-height: 1.15;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
+body.theme-dark .total-bs-primary {
+  color: var(--ty-rose-gold-light);
+}
+
+.total-usd-ref,
 .total-bs {
+  display: block;
   font-size: 0.82rem;
+  font-weight: 600;
   color: var(--text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .free-delivery {
@@ -3106,10 +3152,23 @@ html.theme-dark .bank-pill-card[data-bank-card="binance"] em {
 
   .product-price-row {
     margin: 6px 0;
-    padding: 8px 10px;
+    padding: 7px 9px;
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;
+  }
+
+  .price-bs-primary,
+  .product-price-row .price-bs-primary {
+    font-size: clamp(0.84rem, 3.65vw, 1.02rem);
+    font-weight: 800;
+    letter-spacing: -0.025em;
+  }
+
+  .price-usd-ref,
+  .product-price-row .price-usd-ref {
+    font-size: 0.74rem;
+    font-weight: 600;
   }
 
   .price-usd,
@@ -3769,18 +3828,25 @@ body.editor-mode-active .card-edit-overlay {
 }
 
 .summary-amount-usd {
-  font-size: 1.45rem;
-  color: var(--ty-primary);
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text-secondary);
 }
 
 body.theme-dark .summary-amount-usd {
-  color: var(--ty-rose-gold-light);
+  color: var(--text-secondary);
 }
 
 .summary-amount-bs {
-  font-size: 1.45rem;
-  color: #059669;
+  font-size: 1.48rem;
+  font-weight: 800;
+  color: var(--ty-primary);
   display: block;
+  font-variant-numeric: tabular-nums;
+}
+
+body.theme-dark .summary-amount-bs {
+  color: var(--ty-rose-gold-light);
 }
 
 .summary-rate {
@@ -5878,16 +5944,18 @@ body.theme-dark .club-intro-card p {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  font-size: 1.6rem;
+  font-size: 1.52rem;
   font-weight: 800;
   color: #471431;
   line-height: 1.15;
+  font-variant-numeric: tabular-nums;
 }
 
 .ds-summary-bs {
-  font-size: 0.86rem;
+  font-size: 0.88rem;
   font-weight: 700;
   color: #5c2142;
+  margin-top: 2px;
 }
 
 .ds-summary-meta {
@@ -6522,10 +6590,33 @@ body.theme-dark .plb-stage {
   padding: 12px 14px;
 }
 
+.plb-price-bs-row,
 .plb-price-usd-row {
   display: flex;
   align-items: baseline;
   gap: 6px;
+}
+
+.plb-price-bs-primary {
+  font-size: clamp(1.32rem, 4.5vw, 1.65rem);
+  font-weight: 800;
+  color: var(--ty-primary);
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+body.theme-dark .plb-price-bs-primary {
+  color: var(--ty-rose-gold-light);
+}
+
+.plb-price-usd-ref {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
 }
 
 .plb-price-usd {
@@ -7152,5 +7243,144 @@ body.theme-dark .client-session-status-pill {
   }
   .about-space-photo-wrap {
     max-width: 300px;
+  }
+}
+
+/* ============================================================================
+   v34 — SELLO DIAGONAL "AGOTADO" EN PALETA ROSA TIENDAS YOLO (TARJETA Y VISOR)
+   ============================================================================ */
+.product-card.card-out-of-stock {
+  border-color: rgba(203, 91, 149, 0.24);
+}
+
+.product-card.card-out-of-stock .product-img,
+.plb-stage.is-sold-out .plb-main-img {
+  filter: saturate(0.76) brightness(0.94);
+}
+
+.product-card.card-out-of-stock:hover .product-img {
+  transform: scale(1.03);
+}
+
+.sold-out-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(43, 11, 29, 0.24);
+  pointer-events: none;
+  overflow: hidden;
+  transition: opacity 0.25s ease;
+}
+
+.plb-stage.is-zoomed .sold-out-overlay {
+  opacity: 0;
+}
+
+.sold-out-ribbon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform: rotate(-42deg);
+  filter: drop-shadow(0 8px 18px rgba(71, 20, 49, 0.38)) drop-shadow(0 2px 5px rgba(71, 20, 49, 0.22));
+  max-width: 115%;
+}
+
+.sold-out-ribbon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #9e3c71 0%, #cb5b95 52%, #e08cb6 100%);
+  color: #ffffff;
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 0.9rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  padding: 10px 26px 10px calc(26px + 0.22em);
+  line-height: 1.1;
+  text-shadow: 0 1px 3px rgba(71, 20, 49, 0.45);
+  clip-path: polygon(
+    8px 0%, calc(100% - 8px) 0%,
+    calc(100% - 8px) 7px, 100% 7px,
+    100% calc(100% - 7px), calc(100% - 8px) calc(100% - 7px),
+    calc(100% - 8px) 100%, 8px 100%,
+    8px calc(100% - 7px), 0% calc(100% - 7px),
+    0% 7px, 8px 7px
+  );
+}
+
+.sold-out-overlay-lg .sold-out-ribbon {
+  font-size: 1.16rem;
+  letter-spacing: 0.24em;
+  padding: 13px 38px 13px calc(38px + 0.24em);
+  clip-path: polygon(
+    10px 0%, calc(100% - 10px) 0%,
+    calc(100% - 10px) 8px, 100% 8px,
+    100% calc(100% - 8px), calc(100% - 10px) calc(100% - 8px),
+    calc(100% - 10px) 100%, 10px 100%,
+    10px calc(100% - 8px), 0% calc(100% - 8px),
+    0% 8px, 10px 8px
+  );
+}
+
+.product-card-actions-wrapper.is-sold-out-actions {
+  justify-content: stretch;
+}
+
+.btn-add-cart-primary.btn-sold-out-pill,
+.btn-add-cart-primary.btn-sold-out-pill:hover,
+.btn-add-cart-primary.btn-sold-out-pill:active {
+  width: 100%;
+  background: linear-gradient(135deg, rgba(231, 194, 211, 0.36), rgba(213, 133, 172, 0.24));
+  color: var(--ty-primary-dark);
+  border: 1.5px dashed rgba(203, 91, 149, 0.52);
+  box-shadow: none;
+  cursor: not-allowed;
+  opacity: 0.94;
+  transform: none;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+body.theme-dark .btn-add-cart-primary.btn-sold-out-pill,
+body.theme-dark .btn-add-cart-primary.btn-sold-out-pill:hover {
+  background: rgba(203, 91, 149, 0.18);
+  color: var(--ty-pastel-light);
+  border-color: rgba(231, 194, 211, 0.42);
+}
+
+@media (max-width: 640px) {
+  .sold-out-ribbon {
+    font-size: 0.68rem;
+    letter-spacing: 0.16em;
+    padding: 7px 18px 7px calc(18px + 0.16em);
+    clip-path: polygon(
+      6px 0%, calc(100% - 6px) 0%,
+      calc(100% - 6px) 5px, 100% 5px,
+      100% calc(100% - 5px), calc(100% - 6px) calc(100% - 5px),
+      calc(100% - 6px) 100%, 6px 100%,
+      6px calc(100% - 5px), 0% calc(100% - 5px),
+      0% 5px, 6px 5px
+    );
+  }
+
+  .sold-out-overlay-lg .sold-out-ribbon {
+    font-size: 1.02rem;
+    letter-spacing: 0.22em;
+    padding: 11px 30px 11px calc(30px + 0.22em);
+    clip-path: polygon(
+      9px 0%, calc(100% - 9px) 0%,
+      calc(100% - 9px) 7px, 100% 7px,
+      100% calc(100% - 7px), calc(100% - 9px) calc(100% - 7px),
+      calc(100% - 9px) 100%, 9px 100%,
+      9px calc(100% - 7px), 0% calc(100% - 7px),
+      0% 7px, 9px 7px
+    );
   }
 }
