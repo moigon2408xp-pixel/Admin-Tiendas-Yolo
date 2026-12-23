@@ -102,21 +102,20 @@
   }
 
   // ============================================================================
-  // MOTOR DE TASAS DE REFERENCIA (BCV $ / € / BINANCE) + TASA FIJA + REDONDEO
+  // MOTOR DE PRECIOS v36 — TASA DE LA TIENDA (tasaFijaTienda, def. 1100) + REF. USD
+  // BCV $ / BCV € / Binance se consultan SOLO como referencia informativa y
+  // JAMÁS alteran los precios de productos, POS, pedidos ni cotizaciones.
   // ============================================================================
-  function applyPriceRounding(val, mode = 'ceil_half') {
-    const n = Math.max(0, Number(val) || 0);
-    if (n <= 0) return 0;
-    const clean = Math.round(n * 10000) / 10000;
-    switch (mode) {
-      case 'ceil_int': return Math.ceil(clean);
-      case 'round_int': return Math.max(1, Math.round(clean));
-      case 'round_half': return Math.round(clean * 2) / 2;
-      case 'exact': return Math.round(clean * 100) / 100;
-      case 'ceil_half':
-      default:
-        return Math.ceil(clean * 2) / 2;
-    }
+  const DEFAULT_STORE_RATE = 1100;
+
+  function getActiveStoreRate(overrides = null) {
+    const cfg = state.config || {};
+    const overrideFixed = (overrides && overrides.tasaFijaTienda !== undefined)
+      ? Number(overrides.tasaFijaTienda || 0)
+      : 0;
+    if (overrideFixed > 0) return overrideFixed;
+    const savedFixed = Number(cfg.tasaFijaTienda || 0);
+    return savedFixed > 0 ? savedFixed : DEFAULT_STORE_RATE;
   }
 
   function getPricingContext(overrides = null) {
@@ -124,59 +123,47 @@
     const bcvUsd = Number((overrides && overrides.rateBCV) || cfg.rateBCV || 947.40);
     const bcvEur = Number((overrides && overrides.rateBCVEuro) || cfg.rateBCVEuro || 0);
     const binance = Number((overrides && overrides.rateBinance) || cfg.rateBinance || 0);
-    const fixedRate = Number((overrides && overrides.tasaFijaTienda !== undefined) ? overrides.tasaFijaTienda : (cfg.tasaFijaTienda || 0));
-    const mode = (overrides && overrides.pricingMode) || cfg.pricingMode || (fixedRate > 0 ? 'manual' : 'auto_binance');
-    const rounding = (overrides && overrides.priceRoundingMode) || cfg.priceRoundingMode || 'ceil_half';
-
-    let activeTargetRate = bcvUsd;
-    if (mode === 'manual' && fixedRate > 0) {
-      activeTargetRate = fixedRate;
-    } else if (mode === 'auto_binance' && binance > 0) {
-      activeTargetRate = binance;
-    } else if (mode === 'bcv_direct') {
-      activeTargetRate = bcvUsd;
-    } else if (fixedRate > 0) {
-      activeTargetRate = fixedRate;
-    } else if (binance > 0) {
-      activeTargetRate = binance;
-    }
-
-    const ratio = (bcvUsd > 0 && activeTargetRate > bcvUsd) ? (activeTargetRate / bcvUsd) : 1;
-    const spreadPct = (ratio - 1) * 100;
-    return { bcvUsd, bcvEur, binance, fixedRate, mode, rounding, activeTargetRate, ratio, spreadPct };
+    const storeRate = getActiveStoreRate(overrides);
+    return {
+      bcvUsd,
+      bcvEur,
+      binance,
+      storeRate,
+      fixedRate: storeRate,
+      mode: 'manual',
+      rounding: 'exact',
+      activeTargetRate: storeRate,
+      ratio: 1,
+      spreadPct: 0
+    };
   }
 
   function computePublicBcvPrice(baseUsd, overrides = null) {
-    const base = Math.max(0, Number(baseUsd) || 0);
+    const base = Math.round(Math.max(0, Number(baseUsd) || 0) * 100) / 100;
     const ctx = getPricingContext(overrides);
-    const exactBcv = base * ctx.ratio;
-    const publishedBcv = ctx.ratio > 1.0001
-      ? applyPriceRounding(exactBcv, ctx.rounding)
-      : (Math.round(base * 100) / 100);
-    const bsAmount = publishedBcv * ctx.bcvUsd;
-    return { baseUsd: base, exactBcv, publishedBcv, bsAmount, ctx };
+    const bsAmount = Math.round(base * ctx.storeRate * 100) / 100;
+    return {
+      baseUsd: base,
+      exactBcv: base,
+      publishedBcv: base,
+      publishedUsd: base,
+      bsAmount,
+      storeRate: ctx.storeRate,
+      ctx
+    };
   }
 
-  function computeRealProfitFromBcvTotal(totalBcvUsd, costoBaseUsd) {
-    const ctx = getPricingContext();
-    const totalBs = Number(totalBcvUsd || 0) * ctx.bcvUsd;
-    const realRevUsd = (ctx.activeTargetRate > 0 && ctx.ratio > 1.0001)
-      ? (totalBs / ctx.activeTargetRate)
-      : Number(totalBcvUsd || 0);
-    return realRevUsd - Number(costoBaseUsd || 0);
-  }
-
-  function getRoundingShortLabel(mode) {
-    if (mode === 'ceil_int') return 'Redondeo ↑ $1';
-    if (mode === 'round_int') return 'Redondeo $1';
-    if (mode === 'round_half') return 'Redondeo $0.50';
-    if (mode === 'exact') return 'Exacto';
-    return 'Redondeo ↑ $0.50';
+  function computeRealProfitFromBcvTotal(totalUsd, costoBaseUsd) {
+    return Number(totalUsd || 0) - Number(costoBaseUsd || 0);
   }
 
   function renderRatesReferenceUI() {
     const ctx = getPricingContext();
     const fmt = (v) => v > 0 ? formatBsVE(v) : 'Consultando...';
+
+    // Topbar pill: Tasa de la Tienda activa
+    const topRateEl = document.getElementById('topbar-bcv-rate');
+    if (topRateEl) topRateEl.textContent = formatBsVE(ctx.storeRate);
 
     // Dashboard strip
     const dUsd = document.getElementById('dash-ref-bcv-usd');
@@ -189,34 +176,21 @@
     const dActLbl = document.getElementById('dash-active-rate-label');
     const dActVal = document.getElementById('dash-active-rate-val');
     const dActSub = document.getElementById('dash-active-rate-spread');
-    if (dActLbl) {
-      dActLbl.textContent = ctx.mode === 'manual' && ctx.fixedRate > 0
-        ? '🔒 Tasa Fija Tienda'
-        : (ctx.mode === 'bcv_direct' ? '💵 Modo 1:1 BCV' : '⚡ Ajuste Auto Binance');
-    }
-    if (dActVal) dActVal.textContent = fmt(ctx.activeTargetRate);
-    if (dActSub) {
-      dActSub.textContent = ctx.ratio > 1.0001
-        ? `+${ctx.spreadPct.toFixed(1)}% · ${getRoundingShortLabel(ctx.rounding)}`
-        : 'Sin brecha (1:1 BCV)';
-    }
+    if (dActLbl) dActLbl.textContent = '🏷️ Tasa de la Tienda (Activa)';
+    if (dActVal) dActVal.textContent = formatBsVE(ctx.storeRate);
+    if (dActSub) dActSub.textContent = 'Activa en Tienda, POS y Cotizaciones';
 
-    // Config & Nube reference cards
+    // Config & Nube reference cards (solo informativas)
     const cUsd = document.getElementById('cfg-ref-bcv-usd');
     if (cUsd) cUsd.textContent = fmt(ctx.bcvUsd);
     const cUsdFoot = document.getElementById('cfg-ref-bcv-foot');
     if (cUsdFoot) {
       const fv = state.config && state.config.bcvFechaValor ? formatDateVE(state.config.bcvFechaValor) : '';
-      const src = (state.config && state.config.bcvSource === 'bcv.org.ve') ? 'BCV publicado' : 'BCV oficial del día';
-      cUsdFoot.textContent = fv ? `${src} · Fecha valor: ${fv}` : 'Tasa oficial mostrada al cliente';
+      cUsdFoot.textContent = fv ? `Solo ref. informativa · Fecha valor: ${fv}` : 'Solo referencia informativa';
     }
     const dUsdChip = document.getElementById('dash-ref-bcv-usd');
     if (dUsdChip && state.config && state.config.bcvFechaValor) {
-      dUsdChip.title = `BCV Oficial · Fecha valor: ${formatDateVE(state.config.bcvFechaValor)}`;
-    }
-    const pillElTip = document.getElementById('topbar-bcv-pill');
-    if (pillElTip && state.config && state.config.bcvFechaValor) {
-      pillElTip.title = `Tasa oficial BCV · Fecha valor: ${formatDateVE(state.config.bcvFechaValor)} (clic para actualizar)`;
+      dUsdChip.title = `Solo referencia BCV · Fecha valor: ${formatDateVE(state.config.bcvFechaValor)}`;
     }
     const cEur = document.getElementById('cfg-ref-bcv-eur');
     if (cEur) cEur.textContent = fmt(ctx.bcvEur);
@@ -225,7 +199,7 @@
 
     const updEl = document.getElementById('cfg-rates-updated-at');
     if (updEl && state.config.ratesUpdatedLabel) {
-      updEl.textContent = `Actualizado: ${state.config.ratesUpdatedLabel} · tu tasa fija nunca se borra`;
+      updEl.textContent = `Referencias consultadas: ${state.config.ratesUpdatedLabel} · nunca alteran tu Tasa de la Tienda`;
     }
 
     renderRatesLivePreview();
@@ -235,33 +209,28 @@
     const tbody = document.getElementById('rates-live-preview-tbody');
     if (!tbody) return;
 
-    const modeEl = document.getElementById('cfg-pricing-mode');
     const fixedEl = document.getElementById('cfg-fixed-rate-bs');
-    const roundEl = document.getElementById('cfg-price-rounding');
-
     const overrides = {};
-    if (modeEl && modeEl.value) overrides.pricingMode = modeEl.value;
-    if (fixedEl) overrides.tasaFijaTienda = parseFloat(String(fixedEl.value || '0').replace(',', '.')) || 0;
-    if (roundEl && roundEl.value) overrides.priceRoundingMode = roundEl.value;
+    if (fixedEl) {
+      const parsed = parseFloat(String(fixedEl.value || '0').replace(',', '.')) || 0;
+      if (parsed > 0) overrides.tasaFijaTienda = parsed;
+    }
 
     const ctx = getPricingContext(overrides);
     const badge = document.getElementById('cfg-rates-factor-badge');
     if (badge) {
-      badge.textContent = ctx.ratio > 1.0001
-        ? `Ajuste: +${ctx.spreadPct.toFixed(1)}% (Tasa ${ctx.activeTargetRate.toFixed(2)} ÷ BCV ${ctx.bcvUsd.toFixed(2)})`
-        : `Sin recargo (1:1 BCV · Bs. ${ctx.bcvUsd.toFixed(2)})`;
+      badge.textContent = `Tasa de la Tienda: ${formatBsVE(ctx.storeRate)} / $`;
     }
 
     const sampleProds = (state.products || []).slice(0, 6);
     if (sampleProds.length === 0) {
-      const demo = computePublicBcvPrice(25, overrides);
+      const demo = computePublicBcvPrice(3.00, overrides);
       tbody.innerHTML = `
         <tr>
-          <td>Ejemplo (Lámpara $25 Base)</td>
-          <td>$25.00</td>
-          <td>$${demo.exactBcv.toFixed(2)} BCV</td>
-          <td><strong style="color:var(--ty-primary);">$${demo.publishedBcv.toFixed(2)} BCV</strong></td>
-          <td><strong>${formatBsVE(demo.bsAmount)}</strong></td>
+          <td>Ejemplo (Base Coat MY)</td>
+          <td>$${demo.baseUsd.toFixed(2)}</td>
+          <td><strong style="color:var(--ty-primary); font-size:0.92rem;">${formatBsVE(demo.bsAmount)}</strong></td>
+          <td style="color:var(--text-secondary);">Ref. $${demo.baseUsd.toFixed(2)}</td>
         </tr>
       `;
       return;
@@ -273,9 +242,8 @@
         <tr>
           <td><strong>${escapeHtmlAdmin(p.nombre)}</strong></td>
           <td>$${pr.baseUsd.toFixed(2)}</td>
-          <td style="color:var(--text-muted);">$${pr.exactBcv.toFixed(2)}</td>
-          <td><strong style="color:var(--ty-primary); font-size:0.9rem;">$${pr.publishedBcv.toFixed(2)} BCV</strong></td>
-          <td><strong>${formatBsVE(pr.bsAmount)}</strong></td>
+          <td><strong style="color:var(--ty-primary); font-size:0.92rem;">${formatBsVE(pr.bsAmount)}</strong></td>
+          <td style="color:var(--text-secondary);">Ref. $${pr.baseUsd.toFixed(2)}</td>
         </tr>
       `;
     }).join('');
@@ -287,50 +255,40 @@
     if (!bar || !inp) return;
     const base = parseFloat(String(inp.value || '0').replace(',', '.')) || 0;
     const pr = computePublicBcvPrice(base);
-    bar.innerHTML = `💡 En la tienda pública se mostrará ajustado a: <strong>$${pr.publishedBcv.toFixed(2)} BCV</strong> (${formatBsVE(pr.bsAmount)} · ${getRoundingShortLabel(pr.ctx.rounding)})`;
+    bar.innerHTML = `💡 En tienda pública se verá: <strong>${formatBsVE(pr.bsAmount)}</strong> · Ref. $${pr.baseUsd.toFixed(2)} <span style="opacity:0.82;">(Tasa Tienda: ${formatBsVE(pr.storeRate)})</span>`;
   }
 
   async function saveRatesPolicyToCloud() {
-    const mode = document.getElementById('cfg-pricing-mode')?.value || 'manual';
     const fixedRaw = parseFloat(String(document.getElementById('cfg-fixed-rate-bs')?.value || '0').replace(',', '.')) || 0;
-    const rounding = document.getElementById('cfg-price-rounding')?.value || 'ceil_half';
     const bcvSyncMode = document.getElementById('cfg-bcv-sync-mode')?.value || 'bcv_direct';
 
-    if (mode === 'manual' && fixedRaw <= 0) {
-      showToast('Escribe una Tasa Fija en Bs mayor a 0 (ej. 1100) o elige modo Automático.', 'error');
+    if (fixedRaw <= 0) {
+      showToast('Escribe una Tasa de la Tienda en Bs. mayor a 0 (ej. 1100).', 'error');
       return;
     }
 
     const syncModeChanged = state.config.bcvSyncMode !== bcvSyncMode;
-    state.config.pricingMode = mode;
+    state.config.pricingMode = 'manual';
     state.config.tasaFijaTienda = fixedRaw;
-    state.config.priceRoundingMode = rounding;
+    state.config.priceRoundingMode = 'exact';
     state.config.bcvSyncMode = bcvSyncMode;
     saveState();
     renderAllAdminModules();
 
-    const ctx = getPricingContext();
-    showToast(`Política de tasas guardada (${formatBsVE(ctx.activeTargetRate)} · ${getRoundingShortLabel(rounding)}). Sincronizando nube...`, 'success');
+    showToast(`Tasa de la Tienda guardada (${formatBsVE(fixedRaw)} / $). Sincronizando nube...`, 'success');
 
     if (state.config.sheetsApiUrl) {
       const jobs = [
-        syncWithSheets('update_config', { key: 'pricingMode', value: mode }, true),
+        syncWithSheets('update_config', { key: 'pricingMode', value: 'manual' }, true),
         syncWithSheets('update_config', { key: 'tasaFijaTienda', value: fixedRaw }, true),
-        syncWithSheets('update_config', { key: 'priceRoundingMode', value: rounding }, true),
-        syncWithSheets('update_config', { key: 'bcvSyncMode', value: bcvSyncMode }, true),
-        syncWithSheets('update_config', { key: 'rateBCV', value: Number(state.config.rateBCV || 947.40) }, true)
+        syncWithSheets('update_config', { key: 'priceRoundingMode', value: 'exact' }, true),
+        syncWithSheets('update_config', { key: 'bcvSyncMode', value: bcvSyncMode }, true)
       ];
-      if (Number(state.config.rateBCVEuro) > 0) {
-        jobs.push(syncWithSheets('update_config', { key: 'rateBCVEuro', value: Number(state.config.rateBCVEuro) }, true));
-      }
-      if (Number(state.config.rateBinance) > 0) {
-        jobs.push(syncWithSheets('update_config', { key: 'rateBinance', value: Number(state.config.rateBinance) }, true));
-      }
       await Promise.all(jobs).catch(() => {});
       if (syncModeChanged) {
         await fetchLiveBcvRateAdmin(true);
       } else {
-        showToast('☁️ Tasa Fija, Redondeo y Modo BCV sincronizados en la tienda pública.', 'success');
+        showToast(`☁️ Tasa de la Tienda (${formatBsVE(fixedRaw)} / $) sincronizada con la tienda pública.`, 'success');
       }
     }
   }
@@ -723,15 +681,11 @@
     if (!state.config.rateBinance) {
       state.config.rateBinance = 1061.26;
     }
-    if (state.config.tasaFijaTienda === undefined) {
-      state.config.tasaFijaTienda = 0;
+    if (!(Number(state.config.tasaFijaTienda) > 0)) {
+      state.config.tasaFijaTienda = DEFAULT_STORE_RATE;
     }
-    if (!state.config.pricingMode) {
-      state.config.pricingMode = Number(state.config.tasaFijaTienda) > 0 ? 'manual' : 'auto_binance';
-    }
-    if (!state.config.priceRoundingMode) {
-      state.config.priceRoundingMode = 'ceil_half';
-    }
+    state.config.pricingMode = 'manual';
+    state.config.priceRoundingMode = 'exact';
     if (!state.config.bcvSyncMode) {
       state.config.bcvSyncMode = 'bcv_direct';
     }
@@ -963,7 +917,7 @@
     const items = Array.isArray(r.items) ? r.items : parseItemsSummaryFromSheet(r.Items_Detalle || r.itemsResumen || '');
     const totalUSD = Number(r.Total_USD !== undefined ? r.Total_USD : (r.totalUSD || 0));
     const subtotalUSD = Number(r.Subtotal_USD !== undefined ? r.Subtotal_USD : (r.subtotalUSD || totalUSD));
-    const totalBs = Number(r.Total_Bs !== undefined ? r.Total_Bs : (r.totalBs || (totalUSD * Number(state.config.rateBCV || 887.30))));
+    const totalBs = Number(r.Total_Bs !== undefined ? r.Total_Bs : (r.totalBs || (totalUSD * getActiveStoreRate())));
     const fechaRaw = r.Fecha || r.fecha || '';
     const fechaIso = parseLocalDate(fechaRaw) ? getLocalDateISO(parseLocalDate(fechaRaw)) : getLocalDateISO();
     const costoTotalUSD = items.reduce((s, it) => s + (Number(it.costo || 0) * Number(it.qty || it.quantity || 1)), 0);
@@ -1003,7 +957,7 @@
     const fechaIso = parseLocalDate(fechaRaw) ? getLocalDateISO(parseLocalDate(fechaRaw)) : getLocalDateISO();
     const acct = normalizePaymentAccount(r.Cuenta || r.cuentaMetodo || r.cuenta || 'Pago Móvil');
     const montoUSD = Number(r.Monto_USD !== undefined ? r.Monto_USD : (r.montoUSD || 0));
-    const rate = Number(r.Tasa_BCV || r.tasaBCV || state.config.rateBCV || 887.30);
+    const rate = Number(r.Tasa_BCV || r.tasaBCV || getActiveStoreRate());
     const montoBs = Number(r.Monto_Bs !== undefined ? r.Monto_Bs : (r.montoBs || (montoUSD * rate)));
     const clienteNom = String(r.Cliente || r.clienteNombre || r.cliente || '').trim();
     return {
@@ -1098,11 +1052,12 @@
       if (res.data.config && typeof res.data.config === 'object') {
         const cc = res.data.config;
         const prevBcvSyncMode = state.config.bcvSyncMode || 'bcv_direct';
-        if (cc.pricingMode) state.config.pricingMode = String(cc.pricingMode);
         if (cc.tasaFijaTienda !== undefined && cc.tasaFijaTienda !== '') {
-          state.config.tasaFijaTienda = Math.max(0, Number(cc.tasaFijaTienda) || 0);
+          const parsedFixed = Number(cc.tasaFijaTienda) || 0;
+          if (parsedFixed > 0) state.config.tasaFijaTienda = parsedFixed;
         }
-        if (cc.priceRoundingMode) state.config.priceRoundingMode = String(cc.priceRoundingMode);
+        state.config.pricingMode = 'manual';
+        state.config.priceRoundingMode = 'exact';
         if (cc.bcvSyncMode) state.config.bcvSyncMode = String(cc.bcvSyncMode);
         if ((state.config.bcvSyncMode || 'bcv_direct') !== prevBcvSyncMode) {
           setTimeout(() => fetchLiveBcvRateAdmin(false), 50);
@@ -1241,7 +1196,7 @@
 
   // DASHBOARD GENERAL
   function renderAdminDashboard() {
-    const rate = Number(state.config.rateBCV || 887.30);
+    const rate = getActiveStoreRate();
 
     const effectiveSales = (state.orders || []).filter(isSaleEffective);
     const salesFromOrdersUSD = effectiveSales.reduce((sum, o) => sum + Number(o.totalUSD || 0), 0);
@@ -1304,7 +1259,7 @@
     const container = document.getElementById('dashboard-accounts-container');
     if (!container) return;
 
-    const rate = Number(state.config.rateBCV || 887.30);
+    const rate = getActiveStoreRate();
     const accounts = [
       { name: '📲 Pago Móvil (Bs)', key: 'Pago Móvil' },
       { name: '💵 Efectivo $', key: 'Efectivo $' },
@@ -1343,18 +1298,23 @@
       return;
     }
 
-    container.innerHTML = recents.map(o => `
+    const storeRate = getActiveStoreRate();
+    container.innerHTML = recents.map(o => {
+      const oBs = Number(o.totalBs) > 0 ? Number(o.totalBs) : (Number(o.totalUSD || 0) * storeRate);
+      return `
       <div class="recent-order-item">
         <div>
           <span class="recent-order-client">${o.cliente}</span>
           <span class="recent-order-meta">#${o.id} • ${o.tipoEntrega}</span>
         </div>
         <div style="text-align: right;">
-          <strong style="color: var(--ty-primary);">$${Number(o.totalUSD).toFixed(2)}</strong>
+          <strong style="color: var(--ty-primary);">${formatBsVE(oBs)}</strong>
+          <div style="font-size:0.72rem; color:var(--text-secondary);">Ref. $${Number(o.totalUSD || 0).toFixed(2)}</div>
           <div><span class="status-badge status-${(o.estado || 'Pendiente').replace(/\s+/g, '-')}">${o.estado || 'Pendiente'}</span></div>
         </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
   }
 
   function renderFinanceBars(income, costs, expenses) {
@@ -1444,9 +1404,9 @@
       return;
     }
 
+    const storeRate = getActiveStoreRate();
     container.innerHTML = filtered.map(order => {
-      const rate = Number(state.config.rateBCV || 887.30);
-      const totalBs = Number(order.totalUSD) * rate;
+      const totalBs = Number(order.totalBs) > 0 ? Number(order.totalBs) : (Number(order.totalUSD || 0) * storeRate);
       const clientName = order.cliente || order.clientName || 'Cliente';
       const orderDate = order.fecha || order.date || '';
       const delType = order.tipoEntrega || order.deliveryType || 'Delivery';
@@ -1478,11 +1438,11 @@
             </div>
             <div style="text-align: right;">
               <span class="status-badge status-${(order.estado || 'Pendiente').replace(/\s+/g, '-')}">${order.estado || 'Pendiente'}</span>
-              <div style="font-size: 1.15rem; font-weight: 800; color: var(--ty-primary); margin-top: 4px;">
-                $${Number(order.totalUSD).toFixed(2)}
+              <div style="font-size: 1.12rem; font-weight: 800; color: var(--ty-primary); margin-top: 4px;">
+                ${formatBsVE(totalBs)}
               </div>
               <div style="font-size: 0.76rem; color: var(--text-secondary);">
-                Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                Ref. $${Number(order.totalUSD || 0).toFixed(2)}
               </div>
             </div>
           </div>
@@ -1588,7 +1548,8 @@
           if (order.estado === 'En Delivery') {
             text += `🚚 El repartidor ya va en ruta hacia tu dirección: ${order.direccion}.\n`;
           } else if (order.estado === 'Confirmado') {
-            text += `✅ Hemos confirmado tu pago de $${Number(order.totalUSD).toFixed(2)}. ¡Gracias por tu compra!\n`;
+            const oBs = Number(order.totalBs) > 0 ? Number(order.totalBs) : (Number(order.totalUSD || 0) * getActiveStoreRate());
+            text += `✅ Hemos confirmado tu pago de ${formatBsVE(oBs)} (Ref. $${Number(order.totalUSD || 0).toFixed(2)}). ¡Gracias por tu compra!\n`;
           }
           text += `\n_¡Gracias por preferir a Tiendas Yolo®!_ ✨`;
 
@@ -1637,7 +1598,7 @@
       return;
     }
 
-    const rate = Number(state.config.rateBCV || 887.30);
+    const rate = getActiveStoreRate();
 
     tbody.innerHTML = filtered.map(quote => {
       const totalUSD = Number(quote.subtotalUSD || quote.totalUSD || 0);
@@ -1654,8 +1615,8 @@
           <td><strong>${quoteClient}</strong></td>
           <td>${quotePhone}</td>
           <td>${itemsCount} insumos</td>
-          <td><strong>$${totalUSD.toFixed(2)}</strong></td>
-          <td>Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+          <td><strong style="color:var(--ty-primary);">${formatBsVE(totalBs)}</strong></td>
+          <td>Ref. $${totalUSD.toFixed(2)}</td>
           <td>
             <button class="btn-primary" style="padding:4px 8px; font-size:0.75rem;" data-action="view-quote" data-id="${quote.id}">
               📄 Ver / Imprimir
@@ -1716,7 +1677,7 @@
     const tbody = document.getElementById('finances-table-body');
     if (!tbody) return;
 
-    const rate = Number(state.config.rateBCV || 887.30);
+    const rate = getActiveStoreRate();
 
     // Período contable seleccionado
     const period = state.financeDatePeriod || 'today';
@@ -1971,10 +1932,10 @@
               ${prod.sku || '-'}
             </span>
           </td>
-          <td style="white-space:nowrap;"><strong>$${baseUsd.toFixed(2)}</strong></td>
+          <td style="white-space:nowrap;"><strong>Ref. $${baseUsd.toFixed(2)}</strong></td>
           <td style="white-space:nowrap;">
-            <strong style="color:var(--ty-primary);">$${pr.publishedBcv.toFixed(2)} BCV</strong>
-            <div style="font-size:0.72rem; color:var(--text-secondary);">${formatBsVE(pr.bsAmount)}</div>
+            <strong style="color:var(--ty-primary);">${formatBsVE(pr.bsAmount)}</strong>
+            <div style="font-size:0.72rem; color:var(--text-secondary);">Tasa ${formatBsVE(pr.storeRate)}</div>
           </td>
           <td style="white-space:nowrap;">$${costUsd.toFixed(2)}</td>
           <td style="white-space:nowrap;"><strong style="color:${marginColor};">${marginSign}$${marginAbs} (${marginPct}%)</strong></td>
@@ -2203,7 +2164,7 @@
       titleEl.textContent = isReceipt ? '🧾 Nota de Venta / Comprobante — Tiendas Yolo' : '📄 Cotización Formal — Tiendas Yolo';
     }
 
-    const rate = Number(state.config.rateBCV || 887.30);
+    const rate = getActiveStoreRate();
     const quoteId = quoteData ? quoteData.id : "COT-" + new Date().getFullYear() + "-" + ("0000" + ((state.quotes ? state.quotes.length : 0) + 1)).slice(-4);
     const dateStr = quoteData ? formatDateVE(quoteData.fecha) : new Date().toLocaleDateString('es-VE');
     const clientName = quoteData ? quoteData.cliente : "Academia de Uñas";
@@ -2218,7 +2179,7 @@
     document.getElementById('print-quote-validity').textContent = isReceipt
       ? `Pagado (${quoteData.metodoPago || 'Efectivo'}${quoteData.canalVenta ? ' · ' + quoteData.canalVenta : ''})`
       : "7 días hábiles";
-    document.getElementById('print-quote-rate').textContent = `Bs. ${rate.toFixed(2)} / $`;
+    document.getElementById('print-quote-rate').textContent = 'Bolívares (Bs.) y Ref. $';
     document.getElementById('print-client-name').textContent = clientName;
     document.getElementById('print-client-phone').textContent = clientPhone;
     document.getElementById('print-client-salon').textContent = clientSalon;
@@ -2228,6 +2189,7 @@
     tbody.innerHTML = (items || []).map(it => {
       const qty = Number(it.qty || it.quantity || 1);
       const unitPrice = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
+      const unitBs = unitPrice * rate;
       const totalUSD = Number(it.total !== undefined ? it.total : (qty * unitPrice));
       const totalBs = totalUSD * rate;
       const itemLabel = it.tono ? `${it.nombre} (${it.tono})` : it.nombre;
@@ -2235,17 +2197,17 @@
         <tr>
           <td>${qty}</td>
           <td><strong>${escapeHtmlAdmin(itemLabel)}</strong></td>
-          <td>$${unitPrice.toFixed(2)}</td>
-          <td>$${totalUSD.toFixed(2)}</td>
-          <td>${formatBsVE(totalBs)}</td>
+          <td>${formatBsVE(unitBs)}</td>
+          <td><strong>${formatBsVE(totalBs)}</strong></td>
+          <td>Ref. $${totalUSD.toFixed(2)}</td>
         </tr>
       `;
     }).join('');
 
-    document.getElementById('print-quote-subtotal-usd').textContent = `$${subtotalUSD.toFixed(2)}`;
     document.getElementById('print-quote-subtotal-bs').textContent = formatBsVE(grandTotalBs);
-    document.getElementById('print-quote-grand-usd').textContent = `$${subtotalUSD.toFixed(2)}`;
+    document.getElementById('print-quote-subtotal-usd').textContent = `Ref. $${subtotalUSD.toFixed(2)}`;
     document.getElementById('print-quote-grand-bs').textContent = formatBsVE(grandTotalBs);
+    document.getElementById('print-quote-grand-usd').textContent = `Ref. $${subtotalUSD.toFixed(2)}`;
 
     updateProductBcvLivePreview();
     modal.style.display = 'flex';
@@ -2258,7 +2220,7 @@
     const modal = document.getElementById('modal-daily-close-report');
     if (!modal) return;
 
-    const rate = Number(state.config.rateBCV || 887.30);
+    const rate = getActiveStoreRate();
     const today = getLocalDateISO();
     const nowTime = new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
 
@@ -2295,7 +2257,7 @@
 
     document.getElementById('rz-date').textContent = formatDateVE(today);
     document.getElementById('rz-time').textContent = nowTime;
-    document.getElementById('rz-rate').textContent = `Bs. ${rate.toFixed(2)} / $`;
+    document.getElementById('rz-rate').textContent = `${formatBsVE(rate)} / $`;
     document.getElementById('rz-cash-usd').textContent = `$${cashUSD.toFixed(2)}`;
     document.getElementById('rz-pm-bs').textContent = formatBsVE(pmBs);
     document.getElementById('rz-pm-usd').textContent = `$${pmUSD.toFixed(2)}`;
@@ -2397,7 +2359,7 @@
   }
 
   function renderSalesModule() {
-    const rate = Number(state.config.rateBCV || 887.30);
+    const rate = getActiveStoreRate();
 
     // Badge en pestaña: ventas efectivas de HOY
     const todayCount = (state.orders || []).filter(o => isSaleEffective(o) && matchesDatePeriod(o.fecha, 'today')).length;
@@ -2521,8 +2483,8 @@
             ${sale.referenciaPago ? `<div style="font-size:0.72rem; color:var(--text-muted); margin-top:3px;">Ref: ${escapeHtmlAdmin(sale.referenciaPago)}</div>` : ''}
           </td>
           <td style="white-space:nowrap;">
-            <strong style="color:var(--ty-primary); font-size:0.95rem;">$${saleUsd.toFixed(2)} BCV</strong>
-            <div style="font-size:0.74rem; color:var(--text-secondary);">${formatBsVE(saleBs)}</div>
+            <strong style="color:var(--ty-primary); font-size:0.95rem;">${formatBsVE(saleBs)}</strong>
+            <div style="font-size:0.74rem; color:var(--text-secondary);">Ref. $${saleUsd.toFixed(2)}</div>
           </td>
           <td style="white-space:nowrap;">
             <strong style="color:${voided ? 'var(--text-muted)' : '#10b981'};">${voided ? '$0.00' : `+$${saleProfit.toFixed(2)}`}</strong>
@@ -2565,8 +2527,8 @@
               </div>
             </div>
             <div style="text-align:right; flex-shrink:0;">
-              <div style="font-size:1.05rem; font-weight:800; color:var(--ty-primary);">$${saleUsd.toFixed(2)} <span style="font-size:0.68rem;">BCV</span></div>
-              <div style="font-size:0.74rem; color:var(--text-secondary);">${formatBsVE(saleBs)}</div>
+              <div style="font-size:1.02rem; font-weight:800; color:var(--ty-primary);">${formatBsVE(saleBs)}</div>
+              <div style="font-size:0.74rem; color:var(--text-secondary);">Ref. $${saleUsd.toFixed(2)}</div>
             </div>
           </div>
 
@@ -2609,14 +2571,15 @@
   }
 
   function sendSaleWhatsAppReceipt(sale) {
-    const rate = Number(state.config.rateBCV || 887.30);
+    const rate = getActiveStoreRate();
     const totalUsd = Number(sale.totalUSD || 0);
     const totalBs = totalUsd * rate;
     const lines = (sale.items || []).map(it => {
       const q = Number(it.qty || it.quantity || 1);
       const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
+      const lineBs = q * p * rate;
       const tono = it.tono ? ` (${it.tono})` : '';
-      return `• ${q}x ${it.nombre}${tono} — $${(q * p).toFixed(2)}`;
+      return `• ${q}x ${it.nombre}${tono} — ${formatBsVE(lineBs)} (Ref. $${(q * p).toFixed(2)})`;
     }).join('\n');
 
     const msg =
@@ -2625,7 +2588,7 @@
       `📅 *Fecha:* ${formatDateVE(sale.fecha)}\n` +
       `👤 *Clienta:* ${sale.cliente || 'Clienta'}\n\n` +
       `🛍️ *Detalle:*\n${lines}\n\n` +
-      `💵 *Total:* $${totalUsd.toFixed(2)} BCV (${formatBsVE(totalBs)})\n` +
+      `💎 *Total:* ${formatBsVE(totalBs)} (Ref. $${totalUsd.toFixed(2)})\n` +
       `💳 *Método de pago:* ${normalizePaymentAccount(sale.metodoPago)}${sale.referenciaPago ? ` (Ref: ${sale.referenciaPago})` : ''}\n\n` +
       `_¡Gracias por tu compra en Tiendas Yolo® Maracaibo!_ 🌸`;
 
@@ -2691,7 +2654,7 @@
   }
 
   function exportFilteredSalesCSV() {
-    const rate = Number(state.config.rateBCV || 887.30);
+    const rate = getActiveStoreRate();
     const { filtered } = getFilteredSalesList();
     const activeOnly = filtered.filter(o => !isSaleVoided(o));
     if (activeOnly.length === 0) {
@@ -2699,7 +2662,7 @@
       return;
     }
     const rows = [
-      ['Folio', 'Fecha', 'Canal', 'Clienta', 'Telefono', 'Productos', 'Unidades', 'Metodo_Pago', 'Referencia', 'Total_USD_BCV', 'Total_Bs', 'Costo_Est_USD', 'Ganancia_Est_USD', 'Estado']
+      ['Folio', 'Fecha', 'Canal', 'Clienta', 'Telefono', 'Productos', 'Unidades', 'Metodo_Pago', 'Referencia', 'Total_Ref_USD', 'Total_Bs', 'Costo_Est_USD', 'Ganancia_Est_USD', 'Estado']
     ].concat(activeOnly.map(o => {
       const units = (o.items || []).reduce((u, it) => u + Number(it.qty || it.quantity || 1), 0) || 1;
       const itemsStr = (o.items || []).map(it => `${it.qty || it.quantity || 1}x ${it.nombre}${it.tono ? ' (' + it.tono + ')' : ''}`).join('; ');
@@ -2765,9 +2728,8 @@
       const stockNum = Number(p.stockActual || 0);
       const stockLabel = stockNum <= 0 ? 'AGOTADO' : `Stock: ${stockNum}`;
       const pr = computePublicBcvPrice(p.precioUSD);
-      const baseHint = pr.ctx.ratio > 1.0001 ? ` · Base $${pr.baseUsd.toFixed(2)}` : '';
-      return `<option value="${escapeHtmlAdmin(p.id)}" data-price="${pr.publishedBcv}" data-base="${pr.baseUsd}" data-cost="${Number(p.costoUSD || 0)}" data-stock="${stockNum}">
-        ${escapeHtmlAdmin(p.nombre)} — $${pr.publishedBcv.toFixed(2)} BCV (${stockLabel}${baseHint})
+      return `<option value="${escapeHtmlAdmin(p.id)}" data-price="${pr.baseUsd}" data-base="${pr.baseUsd}" data-cost="${Number(p.costoUSD || 0)}" data-stock="${stockNum}">
+        ${escapeHtmlAdmin(p.nombre)} — ${formatBsVE(pr.bsAmount)} (Ref. $${pr.baseUsd.toFixed(2)} · ${stockLabel})
       </option>`;
     }).join('');
 
@@ -2801,17 +2763,17 @@
   }
 
   function updateDirectSaleSummary() {
-    const rate = Number(state.config.rateBCV || 939.56);
+    const rate = getActiveStoreRate();
     const totalUSD = currentSaleItems.reduce((s, it) => s + (it.precio * it.qty), 0);
     const totalBs = totalUSD * rate;
     const totalUnits = currentSaleItems.reduce((s, it) => s + it.qty, 0);
     const totalCost = currentSaleItems.reduce((s, it) => s + ((it.costo || 0) * it.qty), 0);
     const profit = computeRealProfitFromBcvTotal(totalUSD, totalCost);
 
-    const elUsd = document.getElementById('ds-summary-usd');
-    if (elUsd) elUsd.textContent = `$${totalUSD.toFixed(2)}`;
     const elBs = document.getElementById('ds-summary-bs');
     if (elBs) elBs.textContent = formatBsVE(totalBs);
+    const elUsd = document.getElementById('ds-summary-usd');
+    if (elUsd) elUsd.textContent = `Ref. $${totalUSD.toFixed(2)}`;
     const elUnits = document.getElementById('ds-summary-units');
     if (elUnits) elUnits.textContent = totalUnits;
     const elCost = document.getElementById('ds-summary-cost');
@@ -2830,18 +2792,21 @@
       return;
     }
 
+    const rate = getActiveStoreRate();
     box.innerHTML = currentSaleItems.map((it, idx) => {
       const sub = it.precio * it.qty;
+      const unitBs = it.precio * rate;
+      const subBs = sub * rate;
       const tonoTxt = it.tono ? ` · Tono: ${escapeHtmlAdmin(it.tono)}` : '';
       const stockTag = it.id ? 'Descuenta inventario' : 'Artículo manual';
       return `
         <div class="ds-item-row">
           <div class="ds-item-info">
             <div class="ds-item-title">${it.qty}x ${escapeHtmlAdmin(it.nombre)}${tonoTxt}</div>
-            <div class="ds-item-sub">$${it.precio.toFixed(2)} BCV c/u · ${stockTag}</div>
+            <div class="ds-item-sub">${formatBsVE(unitBs)} c/u (Ref. $${it.precio.toFixed(2)}) · ${stockTag}</div>
           </div>
           <div class="ds-item-right">
-            <div class="ds-item-total">$${sub.toFixed(2)}</div>
+            <div class="ds-item-total">${formatBsVE(subBs)}<div style="font-size:0.72rem; font-weight:600; color:var(--text-secondary);">Ref. $${sub.toFixed(2)}</div></div>
             <button type="button" class="btn-micro" data-ds-remove="${idx}" style="color:#ef4444; background:rgba(239,68,68,0.1);" title="Quitar">✕</button>
           </div>
         </div>
@@ -2997,7 +2962,7 @@
       }
     }
 
-    const rate = Number(state.config.rateBCV || 887.30);
+    const rate = getActiveStoreRate();
     const totalUSD = currentSaleItems.reduce((s, it) => s + (it.precio * it.qty), 0);
     const totalBs = totalUSD * rate;
     const costoTotalUSD = currentSaleItems.reduce((s, it) => s + ((it.costo || 0) * it.qty), 0);
@@ -3663,8 +3628,8 @@
     }
     showToast(
       cloudOk
-        ? `☁️ "${name}" guardado en la nube · Público: $${pr.publishedBcv.toFixed(2)} BCV (${formatBsVE(pr.bsAmount)})`
-        : `Guardado local (${sku}) · Público: $${pr.publishedBcv.toFixed(2)} BCV`,
+        ? `☁️ "${name}" guardado en la nube · Público: ${formatBsVE(pr.bsAmount)} (Ref. $${pr.baseUsd.toFixed(2)})`
+        : `Guardado local (${sku}) · Público: ${formatBsVE(pr.bsAmount)} (Ref. $${pr.baseUsd.toFixed(2)})`,
       "success"
     );
   }
@@ -3680,7 +3645,7 @@
     const account = normalizePaymentAccount(document.getElementById('fin-account').value);
     const date = document.getElementById('fin-date').value || getLocalDateISO();
     const amountUSD = parseFloat(String(document.getElementById('fin-amount-usd').value || '').replace(',', '.'));
-    const rate = Number(state.config.rateBCV || 887.30);
+    const rate = getActiveStoreRate();
     const bsRaw = parseFloat(String(document.getElementById('fin-amount-bs').value || '').replace(',', '.'));
     const amountBs = (!isNaN(bsRaw) && bsRaw > 0) ? bsRaw : (amountUSD * rate);
     const ref = document.getElementById('fin-ref').value.trim();
@@ -3803,13 +3768,13 @@
     const rateInput = document.getElementById('cfg-rate-bcv');
     if (rateInput) rateInput.value = Number(state.config.rateBCV || 939.56).toFixed(2);
 
-    // Panel de Tasas Referenciales y Tasa Fija de Tienda
+    // Panel de Tasa de la Tienda y Referencias
     const modeSel = document.getElementById('cfg-pricing-mode');
-    if (modeSel) modeSel.value = state.config.pricingMode || (Number(state.config.tasaFijaTienda) > 0 ? 'manual' : 'auto_binance');
+    if (modeSel) modeSel.value = 'manual';
     const fixedInp = document.getElementById('cfg-fixed-rate-bs');
-    if (fixedInp) fixedInp.value = Number(state.config.tasaFijaTienda || 0) > 0 ? Number(state.config.tasaFijaTienda).toFixed(2) : '';
+    if (fixedInp) fixedInp.value = getActiveStoreRate().toFixed(2);
     const roundSel = document.getElementById('cfg-price-rounding');
-    if (roundSel) roundSel.value = state.config.priceRoundingMode || 'ceil_half';
+    if (roundSel) roundSel.value = 'exact';
     const bcvModeSel = document.getElementById('cfg-bcv-sync-mode');
     if (bcvModeSel) bcvModeSel.value = state.config.bcvSyncMode || 'bcv_direct';
     renderRatesReferenceUI();
@@ -3974,10 +3939,7 @@
       });
     }
 
-    const topbarBcvPill = document.getElementById('topbar-bcv-pill');
-    if (topbarBcvPill) {
-      topbarBcvPill.addEventListener('click', () => fetchLiveBcvRateAdmin(true));
-    }
+    // (topbar-bcv-pill navega a Config & Nube -> Tasa de la Tienda en listener principal)
 
     const topbarCloudPill = document.getElementById('topbar-cloud-pill');
     if (topbarCloudPill) {
@@ -5212,7 +5174,7 @@
     if (finAmountUsdInput) {
       finAmountUsdInput.addEventListener('input', (e) => {
         const val = Number(e.target.value) || 0;
-        const rate = Number(state.config.rateBCV || 887.30);
+        const rate = getActiveStoreRate();
         const finAmountBs = document.getElementById('fin-amount-bs');
         if (finAmountBs) finAmountBs.value = (val * rate).toFixed(2);
       });
@@ -5240,8 +5202,9 @@
       btnQuoteSendWa.addEventListener('click', () => {
         const qId = document.getElementById('print-quote-id').textContent;
         const cName = document.getElementById('print-client-name').textContent;
+        const tBs = document.getElementById('print-quote-grand-bs').textContent;
         const tUSD = document.getElementById('print-quote-grand-usd').textContent;
-        const text = encodeURIComponent(`✨ *TIENDAS YOLO® — COTIZACIÓN FORMAL*\n📄 *ID:* ${qId}\n👤 *Cliente:* ${cName}\n💎 *TOTAL:* ${tUSD}\n_Validez: 7 días continuos. Delivery en Maracaibo según dirección de entrega._`);
+        const text = encodeURIComponent(`✨ *TIENDAS YOLO® — COTIZACIÓN FORMAL*\n📄 *ID:* ${qId}\n👤 *Cliente:* ${cName}\n💎 *TOTAL:* ${tBs} (${tUSD})\n_Validez: 7 días continuos. Delivery en Maracaibo según dirección de entrega._`);
         window.open(`https://wa.me/?text=${text}`, '_blank');
       });
     }
@@ -5355,12 +5318,6 @@
     const btnSaveComm = document.getElementById('btn-save-commercial-config');
     if (btnSaveComm) {
       btnSaveComm.addEventListener('click', () => {
-        const newRate = Number(document.getElementById('cfg-rate-bcv').value);
-        if (newRate > 0 && Math.abs(newRate - Number(state.config.rateBCV || 0)) > 0.02) {
-          state.config.rateBCV = newRate;
-          const topRateEl = document.getElementById('topbar-bcv-rate');
-          if (topRateEl) topRateEl.textContent = `Bs. ${newRate.toFixed(2)}`;
-        }
         state.config.whatsappNumber = document.getElementById('cfg-whatsapp').value.trim();
         state.config.deliveryPerKm = 0.50;
         state.config.cashDiscountPercent = 0;
@@ -5371,7 +5328,6 @@
         saveState();
         renderAdminDashboard();
         renderAllAdminModules();
-        syncWithSheets('update_config', { key: 'rateBCV', value: state.config.rateBCV }, true);
         syncWithSheets('update_config', { key: 'whatsappNumber', value: state.config.whatsappNumber }, true);
         syncWithSheets('update_config', { key: 'cashDiscountPercent', value: state.config.cashDiscountPercent }, true);
         showToast("💾 Parámetros y banner actualizados con éxito.", "success");
@@ -5553,7 +5509,7 @@
 
     function recalculateQuoteBuilderTotals() {
       const discountPct = Number(document.getElementById('qb-discount-pct') ? document.getElementById('qb-discount-pct').value : 0) || 0;
-      const rate = Number(state.config.rateBCV || 887.30);
+      const rate = getActiveStoreRate();
 
       const totalSelling = currentQuoteItems.reduce((sum, item) => sum + (item.precio * item.qty), 0);
       const totalCost = currentQuoteItems.reduce((sum, item) => sum + (item.costo * item.qty), 0);
@@ -5563,15 +5519,15 @@
       const marginPct = finalSellingUSD > 0 ? ((netProfitUSD / finalSellingUSD) * 100).toFixed(1) : 0;
 
       const elTotalUSD = document.getElementById('qb-total-usd');
-      if (elTotalUSD) elTotalUSD.textContent = `$${finalSellingUSD.toFixed(2)}`;
+      if (elTotalUSD) elTotalUSD.textContent = formatBsVE(finalSellingUSD * rate);
       const elTotalBs = document.getElementById('qb-total-bs');
-      if (elTotalBs) elTotalBs.textContent = `Bs. ${(finalSellingUSD * rate).toLocaleString('es-VE', {minimumFractionDigits: 2})}`;
+      if (elTotalBs) elTotalBs.textContent = `Ref. $${finalSellingUSD.toFixed(2)}`;
       const elCostUSD = document.getElementById('qb-cost-usd');
       if (elCostUSD) elCostUSD.textContent = `$${totalCost.toFixed(2)}`;
       const elProfitUSD = document.getElementById('qb-profit-usd');
       if (elProfitUSD) elProfitUSD.textContent = `${netProfitUSD >= 0 ? '+' : ''}$${netProfitUSD.toFixed(2)}`;
       const elProfitBs = document.getElementById('qb-profit-bs');
-      if (elProfitBs) elProfitBs.textContent = `Bs. ${(netProfitUSD * rate).toLocaleString('es-VE', {minimumFractionDigits: 2})}`;
+      if (elProfitBs) elProfitBs.textContent = formatBsVE(netProfitUSD * rate);
       const elMarginPct = document.getElementById('qb-margin-pct');
       if (elMarginPct) elMarginPct.textContent = `${marginPct}%`;
     }
@@ -5623,12 +5579,12 @@
         const form = document.getElementById('form-create-quote');
         if (form) form.reset();
 
-        // Populate select with active products (precio BCV redondeado)
+        // Populate select with active products (precio Bs. a Tasa Tienda + Ref. $)
         const selectProd = document.getElementById('qb-select-product');
         if (selectProd) {
           selectProd.innerHTML = state.products.map(p => {
             const pr = computePublicBcvPrice(p.precioUSD);
-            return `<option value="${p.id}" data-name="${escapeHtmlAdmin(p.nombre)}" data-price="${pr.publishedBcv}" data-cost="${p.costoUSD || 0}">${escapeHtmlAdmin(p.nombre)} - $${pr.publishedBcv.toFixed(2)} BCV (Base: $${pr.baseUsd.toFixed(2)} · Costo: $${(p.costoUSD || 0).toFixed(2)})</option>`;
+            return `<option value="${p.id}" data-name="${escapeHtmlAdmin(p.nombre)}" data-price="${pr.baseUsd}" data-cost="${p.costoUSD || 0}">${escapeHtmlAdmin(p.nombre)} — ${formatBsVE(pr.bsAmount)} (Ref. $${pr.baseUsd.toFixed(2)} · Costo: $${(p.costoUSD || 0).toFixed(2)})</option>`;
           }).join('');
         }
 
@@ -5824,7 +5780,14 @@
     const bcvPill = document.getElementById('topbar-bcv-pill');
     if (bcvPill) {
       bcvPill.style.cursor = 'pointer';
-      bcvPill.addEventListener('click', () => fetchLiveBcvRateAdmin(true));
+      bcvPill.addEventListener('click', () => {
+        const cfgTab = document.querySelector('[data-tab="admin-settings"]');
+        if (cfgTab) cfgTab.click();
+        setTimeout(() => {
+          const card = document.getElementById('card-rates-control');
+          if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 80);
+      });
     }
   }
 
@@ -5997,25 +5960,17 @@
       }
 
       const activeBcv = Number(state.config.rateBCV || 947.40);
-      if (topRateEl) topRateEl.textContent = `Bs. ${activeBcv.toFixed(2)}`;
+      const storeRate = getActiveStoreRate();
+      if (topRateEl) topRateEl.textContent = formatBsVE(storeRate);
       const cfgRateInput = document.getElementById('cfg-rate-bcv');
       if (cfgRateInput) cfgRateInput.value = activeBcv.toFixed(2);
       if (pillEl) pillEl.style.opacity = '1';
 
       renderRatesReferenceUI();
-      if (state.adminTab === 'admin-inventory') renderInventoryTable();
-      if (state.adminTab === 'admin-sales') renderSalesModule();
-      if (state.adminTab === 'admin-finances') renderFinancesTable();
-      if (state.adminTab === 'admin-orders') renderAdminOrders();
-      if (state.adminTab === 'admin-quotes') renderAdminQuotes();
 
       if (showFeedback) {
-        const ctx = getPricingContext();
         const fvNote = fechaValor ? ` · Fecha valor ${formatDateVE(fechaValor)}` : '';
-        const fixedNote = (ctx.mode === 'manual' && ctx.fixedRate > 0)
-          ? ` · Tu tasa fija sigue intacta (${formatBsVE(ctx.fixedRate)})`
-          : '';
-        showToast(`Referencias: BCV $ ${activeBcv.toFixed(2)} | BCV € ${Number(state.config.rateBCVEuro || 0).toFixed(2)} | Binance ${Number(state.config.rateBinance || 0).toFixed(2)}${fvNote}${fixedNote}`, 'success');
+        showToast(`Referencias actualizadas (solo info): BCV $ ${activeBcv.toFixed(2)} | BCV € ${Number(state.config.rateBCVEuro || 0).toFixed(2)} | Binance ${Number(state.config.rateBinance || 0).toFixed(2)}${fvNote} · Tasa Tienda activa: ${formatBsVE(storeRate)}`, 'success');
       }
       return;
     } catch (err) {
@@ -6023,11 +5978,11 @@
     }
 
     const fallbackRate = Number(state.config.rateBCV || 947.40);
-    if (topRateEl) topRateEl.textContent = `Bs. ${fallbackRate.toFixed(2)}`;
+    if (topRateEl) topRateEl.textContent = formatBsVE(getActiveStoreRate());
     if (pillEl) pillEl.style.opacity = '1';
     renderRatesReferenceUI();
     if (showFeedback) {
-      showToast(`Tasa BCV en caché: Bs. ${fallbackRate.toFixed(2)} / $`, 'info');
+      showToast(`Referencia BCV en caché: Bs. ${fallbackRate.toFixed(2)} · Tasa Tienda activa: ${formatBsVE(getActiveStoreRate())}`, 'info');
     }
   }
 
