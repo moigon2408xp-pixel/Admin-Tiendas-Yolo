@@ -50,13 +50,21 @@
       return new Date(dateStr.getFullYear(), dateStr.getMonth(), dateStr.getDate());
     }
     const str = String(dateStr).trim();
-    const isoDateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (isoDateOnly) {
-      return new Date(Number(isoDateOnly[1]), Number(isoDateOnly[2]) - 1, Number(isoDateOnly[3]));
+    // Evitar desfase UTC-4 cuando Sheets devuelve "2026-12-23" o "2026-12-23T00:00:00.000Z"
+    const isoDatePrefix = str.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|T00:00:00)/);
+    if (isoDatePrefix) {
+      return new Date(Number(isoDatePrefix[1]), Number(isoDatePrefix[2]) - 1, Number(isoDatePrefix[3]));
     }
-    const veDate = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    // Formato Venezuela DD/MM/YYYY o DD/MM/YY (evita intercambio MM/DD)
+    const veDate = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
     if (veDate) {
-      return new Date(Number(veDate[3]), Number(veDate[2]) - 1, Number(veDate[1]));
+      let yr = Number(veDate[3]);
+      if (yr < 100) yr += 2000;
+      const dNum = Number(veDate[1]);
+      const mNum = Number(veDate[2]);
+      if (mNum >= 1 && mNum <= 12 && dNum >= 1 && dNum <= 31) {
+        return new Date(yr, mNum - 1, dNum);
+      }
     }
     const parsed = new Date(str);
     if (!isNaN(parsed.getTime())) {
@@ -71,11 +79,20 @@
     return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
   }
 
+  function isSheetFormulaError(val) {
+    const s = String(val === undefined || val === null ? '' : val).trim().toUpperCase();
+    return /^#(ERROR!|NAME\?|VALUE!|REF!|N\/A|DIV\/0!|NUM!)$/.test(s);
+  }
+
+  function cleanSheetText(val) {
+    const s = String(val === undefined || val === null ? '' : val).trim();
+    return isSheetFormulaError(s) ? '' : s;
+  }
+
   function normalizePaymentAccount(raw) {
-    const s = String(raw || '').toLowerCase();
-    if (s.includes('pago') || s.includes('móvil') || s.includes('movil') || s.includes('banesco') || s.includes('bs') || s.includes('transf')) {
-      return 'Pago Móvil';
-    }
+    const s = String(raw || '').toLowerCase().trim();
+    if (!s) return 'Pago Móvil';
+    // Priorizar métodos explícitos ANTES de la palabra genérica "pago" o "bs"
     if (s.includes('efectivo') || s.includes('cash') || s.includes('divisa')) {
       return 'Efectivo $';
     }
@@ -85,7 +102,10 @@
     if (s.includes('zelle')) {
       return 'Zelle';
     }
-    return raw ? String(raw).trim() : 'Pago Móvil';
+    if (s.includes('móvil') || s.includes('movil') || s.includes('banesco') || s.includes('transf') || s.includes('bs') || s.includes('pago')) {
+      return 'Pago Móvil';
+    }
+    return String(raw).trim();
   }
 
   function formatBsVE(val) {
@@ -99,6 +119,329 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  // ============================================================================
+  // MOTOR DE DELIVERY MARACAIBO, GPS & MAPA ESTILO YUMMY (PORTADO 1:1 DE TIENDA)
+  // ============================================================================
+  const STORE_LOCATION = {
+    name: "Tiendas Yolo® Maracaibo (Urb. El Trébol / C-2 Sur)",
+    lat: 10.60542008723256,
+    lng: -71.6592591041028
+  };
+  const URBAN_CIRCUITY_FACTOR = 1.25;
+
+  function calculateDistanceKm(lat1, lon1, lat2, lon2) {
+    const R = 6371;
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    const roadKm = R * c * URBAN_CIRCUITY_FACTOR;
+    return Math.round(roadKm * 10) / 10;
+  }
+
+  function sanitizeMaracaiboCoords(lat, lng) {
+    if (typeof lat !== 'number' || typeof lng !== 'number' || isNaN(lat) || isNaN(lng)) return null;
+    if (Math.abs(lat) > 50 && Math.abs(lng) < 25) {
+      const temp = lat; lat = lng; lng = temp;
+    }
+    lat = Math.abs(lat);
+    if (lng > 0) lng = -lng;
+    return { lat, lng };
+  }
+
+  function isShortGoogleMapsUrl(str) {
+    if (!str || typeof str !== 'string') return false;
+    return /maps\.app\.goo\.gl\/|goo\.gl\/maps\//i.test(str.trim());
+  }
+
+  function parseCoordinatesString(str) {
+    if (!str || typeof str !== 'string') return null;
+    const trimmed = str.trim();
+    const embedMatch = trimmed.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/);
+    if (embedMatch) return sanitizeMaracaiboCoords(parseFloat(embedMatch[1]), parseFloat(embedMatch[2]));
+    const atMatch = trimmed.match(/@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/);
+    if (atMatch) return sanitizeMaracaiboCoords(parseFloat(atMatch[1]), parseFloat(atMatch[2]));
+    const searchMatch = trimmed.match(/\/maps\/search\/(-?\d{1,2}\.\d+)[,\s+]+(-?\d{1,3}\.\d+)/);
+    if (searchMatch) return sanitizeMaracaiboCoords(parseFloat(searchMatch[1]), parseFloat(searchMatch[2]));
+    const queryMatch = trimmed.match(/(?:[?&]|\b)(?:q|daddr|destination|ll|query)=(-?\d{1,2}\.\d+)[,\s+]+(-?\d{1,3}\.\d+)/);
+    if (queryMatch) return sanitizeMaracaiboCoords(parseFloat(queryMatch[1]), parseFloat(queryMatch[2]));
+    const directMatch = trimmed.match(/(-?\d{1,2}\.\d+)[,\s+]+(-?\d{1,3}\.\d+)/);
+    if (directMatch) return sanitizeMaracaiboCoords(parseFloat(directMatch[1]), parseFloat(directMatch[2]));
+    return null;
+  }
+
+  async function resolveShortGoogleMapsUrlAdmin(shortUrl) {
+    if (!shortUrl) return null;
+    try {
+      const apiUrl = state.config.sheetsApiUrl || DEFAULT_SHEETS_URL;
+      const sep = apiUrl.includes('?') ? '&' : '?';
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 6500);
+      const res = await fetch(`${apiUrl}${sep}action=resolve_maps_url&url=${encodeURIComponent(shortUrl.trim())}`, { signal: controller.signal });
+      clearTimeout(tid);
+      if (res.ok) {
+        const json = await res.json();
+        if (json && json.success && json.data) {
+          if (json.data.matchedCoords) {
+            const p = parseCoordinatesString(json.data.matchedCoords);
+            if (p) return p;
+          }
+          if (json.data.finalUrl) {
+            const p = parseCoordinatesString(json.data.finalUrl);
+            if (p) return p;
+          }
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function getDeliveryFeeByKm(km) {
+    if (km === null || km === undefined || isNaN(km)) return 1.50;
+    const calculated = Math.round(Number(km) * 0.50 * 100) / 100;
+    return Math.max(1.00, calculated);
+  }
+
+  function isOrderDelivery(order) {
+    if (!order) return false;
+    const delUsd = Number(order.costoDeliveryUSD !== undefined ? order.costoDeliveryUSD : (order.deliveryUSD || 0));
+    const mod = String(order.modalidadEntrega || order.tipoEntrega || order.deliveryType || '').toLowerCase();
+    if (mod.includes('pickup') || mod.includes('retiro')) return delUsd > 0;
+    if (mod.includes('delivery') || mod.includes('envío') || mod.includes('envio')) return true;
+    return delUsd > 0 || !!(order.deliveryCoords && parseCoordinatesString(order.deliveryCoords));
+  }
+
+  function getOrderDeliveryUSD(order) {
+    if (!order) return 0;
+    return Math.max(0, Number(order.costoDeliveryUSD !== undefined ? order.costoDeliveryUSD : (order.deliveryUSD || 0)) || 0);
+  }
+
+  function buildGoogleMapsDirUrl(order) {
+    if (!order) return null;
+    const coords = parseCoordinatesString(order.deliveryCoords || '') ||
+      parseCoordinatesString(order.direccion || order.clientAddress || '');
+    if (coords) {
+      return `https://www.google.com/maps/dir/?api=1&origin=${STORE_LOCATION.lat},${STORE_LOCATION.lng}&destination=${coords.lat},${coords.lng}&travelmode=driving`;
+    }
+    const addr = String(order.direccion || order.clientAddress || '').trim();
+    if (addr && !addr.toLowerCase().includes('venta directa') && !addr.toLowerCase().includes('retiro')) {
+      return `https://www.google.com/maps/dir/?api=1&origin=${STORE_LOCATION.lat},${STORE_LOCATION.lng}&destination=${encodeURIComponent(addr + ', Maracaibo, Zulia, Venezuela')}&travelmode=driving`;
+    }
+    return null;
+  }
+
+  // Carga lazy de Leaflet para el mapa interactivo Estilo Yummy (con fallback offline)
+  let _leafletPromise = null;
+  function ensureLeafletLoaded() {
+    if (window.L && typeof window.L.map === 'function') return Promise.resolve(true);
+    if (_leafletPromise) return _leafletPromise;
+    _leafletPromise = new Promise((resolve) => {
+      try {
+        if (!document.getElementById('ty-leaflet-css')) {
+          const link = document.createElement('link');
+          link.id = 'ty-leaflet-css';
+          link.rel = 'stylesheet';
+          link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+          document.head.appendChild(link);
+        }
+        const script = document.createElement('script');
+        script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+        script.async = true;
+        const timer = setTimeout(() => resolve(false), 4500);
+        script.onload = () => { clearTimeout(timer); resolve(!!(window.L && typeof window.L.map === 'function')); };
+        script.onerror = () => { clearTimeout(timer); resolve(false); };
+        document.head.appendChild(script);
+      } catch (e) {
+        resolve(false);
+      }
+    });
+    return _leafletPromise;
+  }
+
+  const yummyMaps = { modal: null, viewer: null };
+
+  function renderMapOfflineFallback(container, destCoords, km, feeUsd) {
+    if (!container) return;
+    const coordStr = destCoords ? `${destCoords.lat.toFixed(5)}, ${destCoords.lng.toFixed(5)}` : 'Sin fijar aún';
+    const mapsHref = destCoords
+      ? `https://www.google.com/maps/dir/?api=1&origin=${STORE_LOCATION.lat},${STORE_LOCATION.lng}&destination=${destCoords.lat},${destCoords.lng}&travelmode=driving`
+      : '';
+    container.innerHTML = `
+      <div class="ds-map-offline-fallback">
+        <div style="font-size:1.5rem;">🗺️</div>
+        <strong style="color:var(--ty-primary-dark);">Ruta Tiendas Yolo® → Destino (Maracaibo)</strong>
+        <div>🏪 Origen: Urb. El Trébol (${STORE_LOCATION.lat.toFixed(4)}, ${STORE_LOCATION.lng.toFixed(4)})</div>
+        <div>📍 Destino: <strong>${coordStr}</strong>${km ? ` · <strong>${km} km</strong> (sugerido: $${Number(feeUsd || getDeliveryFeeByKm(km)).toFixed(2)})` : ''}</div>
+        ${mapsHref ? `<a href="${mapsHref}" target="_blank" rel="noopener noreferrer" class="btn-micro" style="text-decoration:none; padding:4px 10px;">🚗 Ver en Google Maps</a>` : '<small>Selecciona una zona arriba o pega el link de Google Maps.</small>'}
+      </div>
+    `;
+  }
+
+  async function renderYummyMap(slotKey, containerId, destCoords, options = {}) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    const km = destCoords ? calculateDistanceKm(STORE_LOCATION.lat, STORE_LOCATION.lng, destCoords.lat, destCoords.lng) : null;
+    const loaded = await ensureLeafletLoaded();
+    if (!loaded || !window.L) {
+      renderMapOfflineFallback(container, destCoords, km, options.feeUsd);
+      return;
+    }
+
+    let inst = yummyMaps[slotKey];
+    if (inst && inst.containerEl !== container) {
+      try { inst.map.remove(); } catch (e) {}
+      inst = null;
+      yummyMaps[slotKey] = null;
+    }
+
+    if (!inst) {
+      container.innerHTML = '';
+      const map = window.L.map(container, { zoomControl: true, attributionControl: false }).setView([STORE_LOCATION.lat, STORE_LOCATION.lng], 13);
+      window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(map);
+
+      const storeIcon = window.L.divIcon({
+        className: 'ty-map-pin-wrap',
+        html: '<div class="ty-map-pin pin-store" title="Tiendas Yolo®">🏪</div>',
+        iconSize: [32, 32],
+        iconAnchor: [16, 16]
+      });
+      const storeMarker = window.L.marker([STORE_LOCATION.lat, STORE_LOCATION.lng], { icon: storeIcon }).addTo(map);
+      storeMarker.bindPopup('<strong>🏪 Tiendas Yolo®</strong><br>Urb. El Trébol / C-2 Sur');
+
+      inst = { map, containerEl: container, storeMarker, destMarker: null, routeLine: null, interactive: !!options.interactive, onPick: options.onPick || null };
+      if (options.interactive) {
+        map.on('click', (ev) => {
+          const picked = sanitizeMaracaiboCoords(ev.latlng.lat, ev.latlng.lng);
+          if (picked && inst.onPick) inst.onPick(picked);
+        });
+      }
+      yummyMaps[slotKey] = inst;
+    } else {
+      inst.onPick = options.onPick || inst.onPick;
+    }
+
+    if (inst.destMarker) { inst.map.removeLayer(inst.destMarker); inst.destMarker = null; }
+    if (inst.routeLine) { inst.map.removeLayer(inst.routeLine); inst.routeLine = null; }
+
+    if (destCoords) {
+      const destIcon = window.L.divIcon({
+        className: 'ty-map-pin-wrap',
+        html: '<div class="ty-map-pin pin-dest" title="Destino Delivery">📍</div>',
+        iconSize: [32, 32],
+        iconAnchor: [16, 16]
+      });
+      inst.destMarker = window.L.marker([destCoords.lat, destCoords.lng], { icon: destIcon, draggable: !!options.interactive }).addTo(inst.map);
+      inst.destMarker.bindPopup(`<strong>📍 Destino</strong><br>${escapeHtmlAdmin(options.label || `${destCoords.lat.toFixed(4)}, ${destCoords.lng.toFixed(4)}`)}${km ? `<br>🛵 ~${km} km` : ''}`);
+      if (options.interactive) {
+        inst.destMarker.on('dragend', (ev) => {
+          const ll = ev.target.getLatLng();
+          const picked = sanitizeMaracaiboCoords(ll.lat, ll.lng);
+          if (picked && inst.onPick) inst.onPick(picked);
+        });
+      }
+      inst.routeLine = window.L.polyline(
+        [[STORE_LOCATION.lat, STORE_LOCATION.lng], [destCoords.lat, destCoords.lng]],
+        { color: '#cb5b95', weight: 4, opacity: 0.9, dashArray: '8 6' }
+      ).addTo(inst.map);
+      inst.map.fitBounds(inst.routeLine.getBounds(), { padding: [36, 36], maxZoom: 15 });
+    } else {
+      inst.map.setView([STORE_LOCATION.lat, STORE_LOCATION.lng], 13);
+    }
+
+    setTimeout(() => { try { inst.map.invalidateSize(); } catch (e) {} }, 160);
+  }
+
+  function openRouteViewerModal(order) {
+    if (!order) return;
+    const modal = document.getElementById('modal-route-viewer');
+    if (!modal) return;
+    const rate = getActiveStoreRate();
+    const delUsd = getOrderDeliveryUSD(order);
+    const delBs = delUsd * rate;
+    const coords = parseCoordinatesString(order.deliveryCoords || '') || parseCoordinatesString(order.direccion || '');
+    const km = Number(order.deliveryKm || order.deliveryDistanceKm || 0) ||
+      (coords ? calculateDistanceKm(STORE_LOCATION.lat, STORE_LOCATION.lng, coords.lat, coords.lng) : null);
+
+    const titleEl = document.getElementById('rv-modal-title');
+    if (titleEl) titleEl.textContent = `🗺️ Ruta Delivery — Pedido #${order.id}`;
+
+    const infoEl = document.getElementById('rv-info-summary');
+    if (infoEl) {
+      const phoneHtml = order.telefono
+        ? escapeHtmlAdmin(order.telefono)
+        : (order.telefonoError ? '<span class="phone-fix-badge">⚠️ Teléfono por corregir</span>' : 'Sin teléfono');
+      infoEl.innerHTML = `
+        <div><strong>👤 Clienta:</strong> ${escapeHtmlAdmin(order.cliente || 'Clienta')} · 📱 ${phoneHtml}</div>
+        <div><strong>📍 Dirección:</strong> ${escapeHtmlAdmin(order.direccion || 'Maracaibo')}</div>
+        <div><strong>🛵 Distancia / Flete:</strong> ${km ? `${km} km (ruta Maracaibo)` : 'Sin GPS exacto'} · <strong>${formatBsVE(delBs)}</strong> (Ref. $${delUsd.toFixed(2)})</div>
+        <div><strong>💳 Pago:</strong> ${getPaymentIcon(order.metodoPago)} · <strong>${escapeHtmlAdmin(order.estado || 'Confirmado')}</strong></div>
+      `;
+    }
+
+    const mapsBtn = document.getElementById('btn-rv-open-maps');
+    const navUrl = buildGoogleMapsDirUrl(order);
+    if (mapsBtn) {
+      if (navUrl) {
+        mapsBtn.href = navUrl;
+        mapsBtn.style.display = 'inline-flex';
+      } else {
+        mapsBtn.style.display = 'none';
+      }
+    }
+
+    const motoBtn = document.getElementById('btn-rv-send-motorizado');
+    if (motoBtn) {
+      motoBtn.onclick = () => sendOrderToMotorizadoWhatsApp(order);
+    }
+
+    modal.style.display = 'flex';
+    setTimeout(() => {
+      renderYummyMap('viewer', 'route-viewer-map', coords, {
+        interactive: false,
+        label: order.direccion || order.cliente || 'Destino',
+        feeUsd: delUsd
+      });
+    }, 60);
+  }
+
+  function sendOrderToMotorizadoWhatsApp(order) {
+    if (!order) return;
+    const rate = getActiveStoreRate();
+    const delUsd = getOrderDeliveryUSD(order);
+    const totalUsd = Number(order.totalUSD || 0);
+    const totalBs = Number(order.totalBs) > 0 ? Number(order.totalBs) : (totalUsd * rate);
+    const coords = parseCoordinatesString(order.deliveryCoords || '') || parseCoordinatesString(order.direccion || '');
+    const km = Number(order.deliveryKm || order.deliveryDistanceKm || 0) ||
+      (coords ? calculateDistanceKm(STORE_LOCATION.lat, STORE_LOCATION.lng, coords.lat, coords.lng) : null);
+    const navUrl = buildGoogleMapsDirUrl(order);
+    const acc = normalizePaymentAccount(order.metodoPago);
+    const isCashOnDelivery = acc === 'Efectivo $' && String(order.estado || '').toLowerCase() !== 'entregado';
+    const cobroLine = isCashOnDelivery
+      ? `💵 *COBRAR EN EFECTIVO AL ENTREGAR:* Ref. $${totalUsd.toFixed(2)} (${formatBsVE(totalBs)})`
+      : `✅ *PEDIDO YA PAGADO* (${acc}${order.referenciaPago ? ` · Ref: ${order.referenciaPago}` : ''}) — No cobrar mercancía`;
+
+    const msg =
+      `🛵 *DESPACHO DELIVERY — TIENDAS YOLO®*\n` +
+      `━━━━━━━━━━━━━━━━━━━━\n` +
+      `🔖 *Pedido:* #${order.id}\n` +
+      `👤 *Recibe:* ${order.cliente || 'Clienta'}\n` +
+      `📱 *Teléfono:* ${order.telefono || 'Confirmar con tienda'}\n` +
+      `📍 *Dirección:* ${order.direccion || 'Maracaibo'}\n` +
+      `${km ? `📏 *Distancia est.:* ${km} km desde Urb. El Trébol\n` : ''}` +
+      `${delUsd > 0 ? `🛵 *Tarifa Delivery:* ${formatBsVE(delUsd * rate)} (Ref. $${delUsd.toFixed(2)})\n` : ''}` +
+      `${navUrl ? `🗺️ *Ruta Google Maps:* ${navUrl}\n` : ''}` +
+      `━━━━━━━━━━━━━━━━━━━━\n` +
+      `${cobroLine}\n` +
+      `${order.notas ? `📝 *Nota:* ${order.notas}\n` : ''}` +
+      `━━━━━━━━━━━━━━━━━━━━\n` +
+      `📦 *Paquete:* ${(order.items || []).map(i => `${i.qty || i.quantity || 1}x ${i.nombre}${i.tono ? ' (' + i.tono + ')' : ''}`).join(', ') || 'Insumos Tiendas Yolo'}`;
+
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
   }
 
   // ============================================================================
@@ -754,6 +1097,7 @@
       saveState();
     }
 
+    reconcileDeliveredOrdersFinances(false);
     updateCloudIndicator();
   }
 
@@ -915,33 +1259,45 @@
     }
 
     const items = Array.isArray(r.items) ? r.items : parseItemsSummaryFromSheet(r.Items_Detalle || r.itemsResumen || '');
+    const deliveryUSD = Number(r.Delivery_USD !== undefined ? r.Delivery_USD : (r.costoDeliveryUSD !== undefined ? r.costoDeliveryUSD : (r.deliveryUSD || 0)));
+    const descuentoUSD = Number(r.Descuento_USD !== undefined ? r.Descuento_USD : (r.descuentoUSD || 0));
     const totalUSD = Number(r.Total_USD !== undefined ? r.Total_USD : (r.totalUSD || 0));
-    const subtotalUSD = Number(r.Subtotal_USD !== undefined ? r.Subtotal_USD : (r.subtotalUSD || totalUSD));
+    const subtotalUSD = Number(r.Subtotal_USD !== undefined ? r.Subtotal_USD : (r.subtotalUSD !== undefined ? r.subtotalUSD : Math.max(0, totalUSD - deliveryUSD + descuentoUSD)));
     const totalBs = Number(r.Total_Bs !== undefined ? r.Total_Bs : (r.totalBs || (totalUSD * getActiveStoreRate())));
     const fechaRaw = r.Fecha || r.fecha || '';
     const fechaIso = parseLocalDate(fechaRaw) ? getLocalDateISO(parseLocalDate(fechaRaw)) : getLocalDateISO();
     const costoTotalUSD = items.reduce((s, it) => s + (Number(it.costo || 0) * Number(it.qty || it.quantity || 1)), 0);
+    const rawTel = r.Telefono !== undefined ? r.Telefono : (r.telefono || '');
+    const phoneErr = isSheetFormulaError(rawTel);
+    const cleanTel = cleanSheetText(rawTel);
+    const distKm = Number(r.Distancia_Km || r.deliveryKm || r.deliveryDistanceKm || 0) || null;
+    const merchNetUSD = Math.max(0, subtotalUSD - descuentoUSD);
 
     return {
       id,
       fecha: fechaIso,
-      cliente: String(r.Cliente || r.cliente || 'Clienta').trim(),
-      telefono: String(r.Telefono || r.telefono || '').trim(),
-      salon: String(r.Salon_Negocio || r.salon || '').trim(),
-      tipoEntrega: modalidad || (isDirect ? `Venta Directa (${canal})` : 'Delivery'),
-      direccion: String(r.Direccion || r.direccion || '').trim(),
-      deliveryCoords: String(r.Coordenadas_GPS || r.deliveryCoords || '').trim(),
+      cliente: cleanSheetText(r.Cliente || r.cliente || 'Clienta') || 'Clienta',
+      telefono: cleanTel,
+      telefonoError: phoneErr,
+      salon: cleanSheetText(r.Salon_Negocio || r.salon || ''),
+      tipoEntrega: cleanSheetText(modalidad) || (deliveryUSD > 0 ? 'Delivery en Maracaibo' : (isDirect ? `Pickup / Retiro (${canal})` : 'Delivery')),
+      modalidadEntrega: cleanSheetText(modalidad) || (deliveryUSD > 0 ? 'Delivery en Maracaibo' : 'Pickup / Retiro'),
+      direccion: cleanSheetText(r.Direccion || r.direccion || ''),
+      deliveryCoords: cleanSheetText(r.Coordenadas_GPS || r.deliveryCoords || ''),
+      deliveryKm: distKm,
+      deliveryDistanceKm: distKm,
       metodoPago: normalizePaymentAccount(r.Metodo_Pago || r.metodoPago || 'Pago Móvil'),
-      referenciaPago: String(r.Referencia_Pago || r.referenciaPago || '').trim(),
+      referenciaPago: cleanSheetText(r.Referencia_Pago || r.referenciaPago || ''),
       subtotalUSD,
-      descuentoUSD: Number(r.Descuento_USD || r.descuentoUSD || 0),
-      costoDeliveryUSD: Number(r.Delivery_USD || r.costoDeliveryUSD || 0),
+      descuentoUSD,
+      costoDeliveryUSD: deliveryUSD,
+      deliveryUSD,
       totalUSD,
       totalBs,
       costoTotalUSD,
-      gananciaEstUSD: Math.max(0, totalUSD - costoTotalUSD),
+      gananciaEstUSD: merchNetUSD - costoTotalUSD,
       estado: String(r.Estado || r.estado || 'Confirmado').trim(),
-      notas,
+      notas: cleanSheetText(notas),
       origen: isDirect ? 'directa' : 'web',
       canalVenta: canal,
       items
@@ -950,7 +1306,12 @@
 
   function normalizeSheetFinance(r) {
     if (!r) return null;
-    if (r.id && r.cuentaMetodo !== undefined && r.montoUSD !== undefined) return r;
+    if (r.id && r.cuentaMetodo !== undefined && r.montoUSD !== undefined) {
+      const normAcct = normalizePaymentAccount(r.cuentaMetodo || r.cuenta);
+      r.cuentaMetodo = normAcct;
+      r.cuenta = normAcct;
+      return r;
+    }
     const id = String(r.ID_Movimiento || r.id || '').trim();
     if (!id) return null;
     const fechaRaw = r.Fecha || r.fecha || '';
@@ -959,20 +1320,23 @@
     const montoUSD = Number(r.Monto_USD !== undefined ? r.Monto_USD : (r.montoUSD || 0));
     const rate = Number(r.Tasa_BCV || r.tasaBCV || getActiveStoreRate());
     const montoBs = Number(r.Monto_Bs !== undefined ? r.Monto_Bs : (r.montoBs || (montoUSD * rate)));
-    const clienteNom = String(r.Cliente || r.clienteNombre || r.cliente || '').trim();
+    const clienteNom = cleanSheetText(r.Cliente || r.clienteNombre || r.cliente || '');
+    const desc = cleanSheetText(r.Descripcion || r.descripcion || '');
+    const mSale = desc.match(/#([A-Z0-9-]+)/i);
     return {
       id,
       fecha: fechaIso,
       tipo: String(r.Tipo || r.tipo || 'Ingreso').trim(),
       categoria: String(r.Categoria || r.categoria || 'Venta Insumos').trim(),
-      descripcion: String(r.Descripcion || r.descripcion || '').trim(),
+      descripcion: desc,
       cuentaMetodo: acct,
       cuenta: acct,
       montoUSD,
       montoBs,
       tasaBCV: rate,
-      idReferencia: String(r.Referencia || r.idReferencia || r.referencia || '').trim(),
-      referencia: String(r.Referencia || r.idReferencia || r.referencia || '').trim(),
+      saleId: r.saleId || (mSale ? mSale[1] : null),
+      idReferencia: cleanSheetText(r.Referencia || r.idReferencia || r.referencia || ''),
+      referencia: cleanSheetText(r.Referencia || r.idReferencia || r.referencia || ''),
       clienteNombre: clienteNom || null,
       cliente: clienteNom || ''
     };
@@ -980,21 +1344,27 @@
 
   function normalizeSheetClient(r) {
     if (!r) return null;
-    if (r.id && r.nombre !== undefined && r.salonNegocio !== undefined) return r;
-    const nombre = String(r.Nombre || r.nombre || '').trim();
-    const telefono = String(r.Telefono || r.telefono || '').trim();
+    if (r.id && r.nombre !== undefined && r.salonNegocio !== undefined) {
+      if (isSheetFormulaError(r.telefono)) { r.telefono = ''; r.telefonoError = true; }
+      return r;
+    }
+    const nombre = cleanSheetText(r.Nombre || r.nombre || '');
+    const rawTel = r.Telefono !== undefined ? r.Telefono : (r.telefono || '');
+    const telefonoError = isSheetFormulaError(rawTel);
+    const telefono = cleanSheetText(rawTel);
     if (!nombre && !telefono) return null;
     return {
       id: String(r.ID_Cliente || r.id || ('CLI-' + Date.now())).trim(),
       nombre: nombre || 'Clienta',
       telefono,
-      instagram: String(r.Instagram || r.instagram || '').trim(),
-      salonNegocio: String(r.Salon_Negocio || r.salonNegocio || '').trim(),
-      zonaMaracaibo: String(r.Zona_Maracaibo || r.zonaMaracaibo || 'Maracaibo').trim(),
+      telefonoError,
+      instagram: cleanSheetText(r.Instagram || r.instagram || ''),
+      salonNegocio: cleanSheetText(r.Salon_Negocio || r.salonNegocio || ''),
+      zonaMaracaibo: cleanSheetText(r.Zona_Maracaibo || r.zonaMaracaibo || 'Maracaibo') || 'Maracaibo',
       totalPedidos: Number(r.Total_Pedidos || r.totalPedidos || 1),
       totalCompradoUSD: Number(r.Total_Comprado_USD || r.totalCompradoUSD || 0),
       nivelFidelidad: String(r.Nivel_Fidelidad || r.nivelFidelidad || 'Manicurista').trim(),
-      notas: String(r.Notas || r.notas || '').trim()
+      notas: cleanSheetText(r.Notas || r.notas || '')
     };
   }
 
@@ -1009,7 +1379,7 @@
       if (!k) return;
       const existing = map.get(k);
       if (existing) {
-        // Preservar campos locales enriquecidos (como items con IDs/costos exactos o voucher)
+        // Preservar campos locales enriquecidos (items con IDs/costos, voucher, deliveryKm)
         map.set(k, Object.assign({}, item, {
           items: (Array.isArray(existing.items) && existing.items.length > 0 && existing.items.some(i => i.id)) ? existing.items : item.items,
           voucherImg: existing.voucherImg || item.voucherImg || null,
@@ -1017,7 +1387,12 @@
           gananciaEstUSD: existing.gananciaEstUSD !== undefined ? existing.gananciaEstUSD : item.gananciaEstUSD,
           origen: existing.origen || item.origen,
           canalVenta: existing.canalVenta || item.canalVenta,
-          hora: existing.hora || item.hora
+          hora: existing.hora || item.hora,
+          deliveryKm: item.deliveryKm || existing.deliveryKm || null,
+          deliveryDistanceKm: item.deliveryDistanceKm || existing.deliveryDistanceKm || null,
+          deliveryCoords: item.deliveryCoords || existing.deliveryCoords || '',
+          costoDeliveryUSD: (item.costoDeliveryUSD > 0) ? item.costoDeliveryUSD : (existing.costoDeliveryUSD || existing.deliveryUSD || 0),
+          deliveryUSD: (item.deliveryUSD > 0) ? item.deliveryUSD : (existing.deliveryUSD || existing.costoDeliveryUSD || 0)
         }));
       } else {
         map.set(k, item);
@@ -1097,6 +1472,7 @@
           } catch (e) {}
         }
       }
+      reconcileDeliveredOrdersFinances(false);
       saveState();
       renderAllAdminModules();
       if (!silent) showToast('☁️ Inventario, ventas, caja y clientas sincronizados desde la nube.', 'success');
@@ -1174,9 +1550,165 @@
 
   function isSaleEffective(o) {
     if (!o || isSaleVoided(o)) return false;
-    if (o.origen === 'directa') return true;
     const st = String(o.estado || '').toLowerCase();
     return st !== 'pendiente';
+  }
+
+  function isFinanceLinkedToOrder(f, orderId) {
+    if (!f || !orderId) return false;
+    const idStr = String(orderId).trim();
+    if (!idStr) return false;
+    return (
+      String(f.saleId || '').trim() === idStr ||
+      String(f.idReferencia || '').trim() === idStr ||
+      String(f.referencia || '').trim() === idStr ||
+      String(f.descripcion || '').includes(`#${idStr}`)
+    );
+  }
+
+  /**
+   * Sincroniza (crea, actualiza o elimina) el movimiento de Ingreso en `state.finances`
+   * vinculado a un pedido/venta, garantizando que Dashboard, Balance de Cajas (Efectivo $,
+   * Pago Móvil, Binance, Zelle), Finanzas y Reporte Z cuadren exactos al céntimo.
+   */
+  function syncOrderFinanceEntry(order, syncToCloud = false) {
+    if (!order || !order.id) return { changed: false };
+    state.finances = Array.isArray(state.finances) ? state.finances : [];
+    const matching = state.finances.filter(f => isFinanceLinkedToOrder(f, order.id));
+    const effective = isSaleEffective(order);
+
+    if (!effective) {
+      if (matching.length === 0) return { changed: false };
+      state.finances = state.finances.filter(f => !isFinanceLinkedToOrder(f, order.id));
+      if (syncToCloud && state.config.sheetsApiUrl) {
+        syncWithSheets('delete_finance_movement', {
+          id: matching[0].id || '',
+          saleId: order.id
+        }, true).catch(() => {});
+      }
+      return { changed: true, removed: true };
+    }
+
+    const rate = getActiveStoreRate();
+    const payAccount = normalizePaymentAccount(order.metodoPago || order.paymentMethod || 'Pago Móvil');
+    const totalUSD = Number(order.totalUSD || 0);
+    const totalBs = Number(order.totalBs) > 0 ? Number(order.totalBs) : (totalUSD * rate);
+    const delUsd = getOrderDeliveryUSD(order);
+    const fechaIso = parseLocalDate(order.fecha || order.date)
+      ? getLocalDateISO(parseLocalDate(order.fecha || order.date))
+      : getLocalDateISO();
+    const canal = order.canalVenta || (order.origen === 'directa' ? 'WhatsApp' : 'Tienda Web');
+    const prefix = order.origen === 'directa' ? 'Venta Directa' : 'Pedido Web';
+    const itemsShort = (order.items || [])
+      .map(i => `${i.qty || i.quantity || 1}x ${i.nombre}${i.tono ? ' (' + i.tono + ')' : ''}`)
+      .join(', ') || 'Insumos Tiendas Yolo';
+    const delSuffix = delUsd > 0 ? ` + Delivery ($${delUsd.toFixed(2)})` : '';
+    const desc = `${prefix} #${order.id} (${canal}): ${itemsShort}${delSuffix}`;
+    const refVal = String(order.referenciaPago || order.referencia || order.paymentRef || order.id).trim();
+    const clientName = String(order.cliente || order.clientName || 'Clienta').trim();
+
+    const existing = matching[0] || null;
+    // Eliminar posibles duplicados previos para el mismo pedido
+    if (matching.length > 1) {
+      const keepId = existing.id;
+      state.finances = state.finances.filter(f => !isFinanceLinkedToOrder(f, order.id) || f.id === keepId);
+    }
+
+    const finEntry = {
+      id: existing ? existing.id : generateUniqueRecordId('TY-FIN', state.finances, 4),
+      fecha: fechaIso,
+      tipo: 'Ingreso',
+      categoria: 'Venta Insumos',
+      descripcion: desc,
+      cuentaMetodo: payAccount,
+      cuenta: payAccount,
+      montoUSD: totalUSD,
+      montoBs: totalBs,
+      tasaBCV: rate,
+      deliveryUSD: delUsd,
+      idReferencia: refVal,
+      referencia: refVal,
+      saleId: order.id,
+      clienteId: existing ? (existing.clienteId || null) : null,
+      clienteNombre: clientName,
+      cliente: clientName,
+      clienteTelefono: order.telefono || '',
+      notas: order.notas || `Cobro automático de #${order.id}`
+    };
+
+    let changed = false;
+    if (existing) {
+      const same =
+        existing.fecha === finEntry.fecha &&
+        existing.cuentaMetodo === finEntry.cuentaMetodo &&
+        Math.abs(Number(existing.montoUSD || 0) - finEntry.montoUSD) < 0.005 &&
+        existing.descripcion === finEntry.descripcion &&
+        existing.referencia === finEntry.referencia &&
+        existing.saleId === finEntry.saleId;
+      Object.assign(existing, finEntry);
+      changed = !same;
+    } else {
+      state.finances.unshift(finEntry);
+      changed = true;
+    }
+
+    if (syncToCloud && state.config.sheetsApiUrl) {
+      syncWithSheets('upsert_finance_movement', finEntry, true).then(res => {
+        if (res && !res.success && String(res.error || '').includes('desconocida')) {
+          // Retrocompatibilidad con Code.gs v2.4
+          syncWithSheets('save_finance_movement', finEntry, true).catch(() => {});
+        }
+      }).catch(() => {});
+    }
+    return { changed, finEntry };
+  }
+
+  /**
+   * Conciliación automática no destructiva: corrige cuentas mal clasificadas
+   * (ej. "Pago en Efectivo" -> "Efectivo $") y asegura que todo pedido confirmado/entregado
+   * tenga su ingreso exacto en `state.finances` sin duplicar nada.
+   */
+  function reconcileDeliveredOrdersFinances(syncToCloud = false) {
+    let anyChanged = false;
+    (state.finances || []).forEach(f => {
+      if (!f) return;
+      const cleanAcc = normalizePaymentAccount(f.cuentaMetodo || f.cuenta);
+      if (f.cuentaMetodo !== cleanAcc || f.cuenta !== cleanAcc) {
+        f.cuentaMetodo = cleanAcc;
+        f.cuenta = cleanAcc;
+        anyChanged = true;
+      }
+      if (!f.saleId && f.descripcion) {
+        const m = String(f.descripcion).match(/#([A-Z0-9-]+)/i);
+        if (m) f.saleId = m[1];
+      }
+    });
+    (state.orders || []).forEach(o => {
+      if (!o || !o.id) return;
+      if (isSheetFormulaError(o.telefono)) {
+        o.telefono = '';
+        o.telefonoError = true;
+        anyChanged = true;
+      }
+      const cleanPay = normalizePaymentAccount(o.metodoPago || o.paymentMethod);
+      if (o.metodoPago !== cleanPay) {
+        o.metodoPago = cleanPay;
+        anyChanged = true;
+      }
+      const r = syncOrderFinanceEntry(o, syncToCloud);
+      if (r && r.changed) anyChanged = true;
+    });
+    return anyChanged;
+  }
+
+  function computeSaleMerchandiseUSD(sale) {
+    if (!sale) return 0;
+    const delUsd = getOrderDeliveryUSD(sale);
+    const descUsd = Number(sale.descuentoUSD || 0);
+    if (sale.subtotalUSD !== undefined && sale.subtotalUSD !== null && Number(sale.subtotalUSD) > 0) {
+      return Math.max(0, Number(sale.subtotalUSD) - descUsd);
+    }
+    return Math.max(0, Number(sale.totalUSD || 0) - delUsd);
   }
 
   function computeSaleCostUSD(sale) {
@@ -1201,14 +1733,21 @@
     const effectiveSales = (state.orders || []).filter(isSaleEffective);
     const salesFromOrdersUSD = effectiveSales.reduce((sum, o) => sum + Number(o.totalUSD || 0), 0);
 
-    // Sumar ingresos manuales independientes en Libro Diario (no vinculados a un pedido/venta ya contado)
-    const linkedSaleIds = new Set(effectiveSales.map(o => o.id));
+    // Sumar ingresos manuales independientes en Libro Diario (no vinculados a ningún pedido/venta)
+    const allOrderIds = new Set((state.orders || []).map(o => o.id).filter(Boolean));
     const standaloneIncomeUSD = (state.finances || [])
-      .filter(f => f.tipo === 'Ingreso' && !linkedSaleIds.has(f.saleId) && !linkedSaleIds.has(f.idReferencia))
+      .filter(f => {
+        if (f.tipo !== 'Ingreso') return false;
+        for (const oid of allOrderIds) {
+          if (isFinanceLinkedToOrder(f, oid)) return false;
+        }
+        return true;
+      })
       .reduce((sum, f) => sum + Number(f.montoUSD || 0), 0);
 
     const totalSalesUSD = salesFromOrdersUSD + standaloneIncomeUSD;
     const totalSalesBs = totalSalesUSD * rate;
+    const totalDeliveriesUSD = effectiveSales.reduce((sum, o) => sum + getOrderDeliveryUSD(o), 0);
 
     const salesCogsUSD = effectiveSales.reduce((sum, o) => sum + computeSaleCostUSD(o), 0);
     const manualCostsUSD = (state.finances || [])
@@ -1220,11 +1759,13 @@
       .filter(f => f.tipo === 'Gasto' || f.tipo === 'Fiscal')
       .reduce((sum, f) => sum + Number(f.montoUSD || 0), 0);
 
-    const netProfitUSD = totalSalesUSD - (totalCosts + totalExpenses);
-    const profitMargin = totalSalesUSD > 0 ? ((netProfitUSD / totalSalesUSD) * 100).toFixed(1) : 0;
+    // Ganancia neta de mercancía (sin inflar con deliveries cobrados para el flete)
+    const netProfitUSD = (totalSalesUSD - totalDeliveriesUSD) - (totalCosts + totalExpenses);
+    const profitMargin = (totalSalesUSD - totalDeliveriesUSD) > 0
+      ? ((netProfitUSD / (totalSalesUSD - totalDeliveriesUSD)) * 100).toFixed(1)
+      : 0;
 
-    const webOrders = (state.orders || []).filter(o => o.origen !== 'directa');
-    const activeOrders = webOrders.filter(o => !isSaleVoided(o) && o.estado !== 'Entregado').length;
+    const activeOrders = (state.orders || []).filter(o => !isSaleVoided(o) && o.estado !== 'Entregado').length;
     const deliveredOrders = effectiveSales.length;
     const lowStockCount = state.products.filter(p => p.stockActual <= (p.stockMinimo || 5)).length;
 
@@ -1406,63 +1947,84 @@
 
     const storeRate = getActiveStoreRate();
     container.innerHTML = filtered.map(order => {
-      const totalBs = Number(order.totalBs) > 0 ? Number(order.totalBs) : (Number(order.totalUSD || 0) * storeRate);
+      const totalUSD = Number(order.totalUSD || 0);
+      const totalBs = Number(order.totalBs) > 0 ? Number(order.totalBs) : (totalUSD * storeRate);
+      const delUsd = getOrderDeliveryUSD(order);
+      const descUsd = Number(order.descuentoUSD || 0);
+      const subUsd = Number(order.subtotalUSD !== undefined ? order.subtotalUSD : Math.max(0, totalUSD - delUsd + descUsd));
+      const hasDelivery = isOrderDelivery(order);
       const clientName = order.cliente || order.clientName || 'Cliente';
-      const orderDate = order.fecha || order.date || '';
-      const delType = order.tipoEntrega || order.deliveryType || 'Delivery';
+      const orderDate = formatDateVE(order.fecha || order.date || '');
+      const delType = order.modalidadEntrega || order.tipoEntrega || order.deliveryType || (hasDelivery ? 'Delivery en Maracaibo' : 'Pickup / Retiro');
       const clientAddr = order.direccion || order.clientAddress || '';
       const phone = order.telefono || order.clientPhone || '';
-      const payMethod = order.metodoPago || order.paymentMethod || 'Pago Móvil';
+      const phoneErr = !!order.telefonoError || isSheetFormulaError(phone);
+      const payMethod = normalizePaymentAccount(order.metodoPago || order.paymentMethod || 'Pago Móvil');
       const payRef = order.referenciaPago || order.paymentRef || '';
       const payBank = order.bancoOrigen || order.paymentBank || '';
       const voucher = order.voucherImg || null;
+      const distKm = Number(order.deliveryKm || order.deliveryDistanceKm || 0) || null;
+      const navUrl = order.deliveryNavUrl || buildGoogleMapsDirUrl(order);
 
-      // Enlace de Google Maps para el conductor en vehículo
-      let navUrl = order.deliveryNavUrl || null;
-      if (!navUrl) {
-        const rawCoords = order.deliveryCoords || (clientAddr && /(-?\d{1,2}\.\d+)[,\s]+(-?\d{1,3}\.\d+)/.test(clientAddr) ? clientAddr : null);
-        if (rawCoords) {
-          navUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(rawCoords)}`;
-        }
-      }
+      const deliveryPill = hasDelivery
+        ? `<span class="order-delivery-pill">🛵 Delivery${delUsd > 0 ? ` · $${delUsd.toFixed(2)}` : ''}${distKm ? ` · ${distKm} km` : ''}</span>`
+        : `<span class="order-delivery-pill is-pickup">🏪 Pickup</span>`;
+
+      const phoneSpan = phone && !phoneErr
+        ? `<span>📱 <strong>WhatsApp:</strong> ${escapeHtmlAdmin(phone)}</span>`
+        : (phoneErr ? `<span class="phone-fix-badge">⚠️ Teléfono por corregir (toca Editar)</span>` : '');
+
+      const showBreakdown = delUsd > 0 || descUsd > 0;
 
       return `
         <div class="admin-order-card">
           <div class="admin-order-card-header">
             <div>
-              <span class="order-id-badge">#${order.id}</span>
-              <strong style="margin-left: 8px; font-size: 1.05rem;">${clientName}</strong>
+              <div style="display:flex; align-items:center; flex-wrap:wrap; gap:5px; margin-bottom:3px;">
+                <span class="order-id-badge">#${escapeHtmlAdmin(order.id)}</span>
+                ${getChannelBadgeHTML(order)}
+                ${deliveryPill}
+              </div>
+              <strong style="font-size: 1.04rem;">${escapeHtmlAdmin(clientName)}</strong>
               <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 2px;">
-                📅 ${orderDate} • 📍 ${delType} ${clientAddr ? `(${clientAddr})` : ''}
+                📅 ${orderDate} • 📍 ${escapeHtmlAdmin(delType)} ${clientAddr ? `(${escapeHtmlAdmin(clientAddr)})` : ''}
               </div>
             </div>
             <div style="text-align: right;">
-              <span class="status-badge status-${(order.estado || 'Pendiente').replace(/\s+/g, '-')}">${order.estado || 'Pendiente'}</span>
+              <span class="status-badge status-${(order.estado || 'Pendiente').replace(/\s+/g, '-')}">${escapeHtmlAdmin(order.estado || 'Pendiente')}</span>
               <div style="font-size: 1.12rem; font-weight: 800; color: var(--ty-primary); margin-top: 4px;">
                 ${formatBsVE(totalBs)}
               </div>
               <div style="font-size: 0.76rem; color: var(--text-secondary);">
-                Ref. $${Number(order.totalUSD || 0).toFixed(2)}
+                Ref. $${totalUSD.toFixed(2)}
               </div>
             </div>
           </div>
 
           <div class="admin-order-body">
             <div class="order-items-compact">
-              <strong>Insumos:</strong> ${order.items ? order.items.map(i => `${i.qty || i.quantity || 1}x ${i.nombre}`).join(', ') : 'Insumos de uñas'}
+              <strong>Insumos:</strong> ${order.items ? order.items.map(i => `${i.qty || i.quantity || 1}x ${escapeHtmlAdmin(i.nombre)}${i.tono ? ` (${escapeHtmlAdmin(i.tono)})` : ''}`).join(', ') : 'Insumos de uñas'}
             </div>
+            ${showBreakdown ? `
+              <div class="order-breakdown-line">
+                <span>🛍️ Productos: <strong>Ref. $${subUsd.toFixed(2)}</strong></span>
+                ${descUsd > 0 ? `<span style="color:#059669;">🏷️ Desc: <strong>-$${descUsd.toFixed(2)}</strong></span>` : ''}
+                ${delUsd > 0 ? `<span style="color:#b45309;">🛵 Delivery: <strong>Ref. $${delUsd.toFixed(2)}</strong> (${formatBsVE(delUsd * storeRate)})</span>` : ''}
+                <span>⇒ <strong>Total Cobro: ${formatBsVE(totalBs)} (Ref. $${totalUSD.toFixed(2)})</strong></span>
+              </div>
+            ` : ''}
             <div class="order-payment-meta">
-              <span>💳 <strong>Pago:</strong> ${payMethod}</span>
-              ${payRef ? `<span>🔖 <strong>Ref:</strong> ${payRef}</span>` : ''}
-              ${payBank ? `<span>🏦 <strong>Banco:</strong> ${payBank}</span>` : ''}
-              ${phone ? `<span>📱 <strong>WhatsApp:</strong> ${phone}</span>` : ''}
+              <span>${getPaymentIcon(payMethod)}</span>
+              ${payRef ? `<span>🔖 <strong>Ref:</strong> ${escapeHtmlAdmin(payRef)}</span>` : ''}
+              ${payBank ? `<span>🏦 <strong>Banco:</strong> ${escapeHtmlAdmin(payBank)}</span>` : ''}
+              ${phoneSpan}
             </div>
           </div>
 
           <div class="admin-order-footer">
             <div style="display: flex; align-items: center; gap: 8px;">
               <label style="font-size: 0.8rem; font-weight: 700;">Cambiar Estado:</label>
-              <select class="select-order-status" data-order-id="${order.id}" style="padding: 5px 8px; font-size: 0.8rem; border-radius: 6px;">
+              <select class="select-order-status" data-order-id="${escapeHtmlAdmin(order.id)}" style="padding: 5px 8px; font-size: 0.8rem; border-radius: 6px;">
                 <option value="Pendiente" ${order.estado === 'Pendiente' ? 'selected' : ''}>⏳ Pendiente</option>
                 <option value="Confirmado" ${order.estado === 'Confirmado' ? 'selected' : ''}>✅ Confirmado</option>
                 <option value="En Preparación" ${order.estado === 'En Preparación' ? 'selected' : ''}>📦 En Preparación</option>
@@ -1472,22 +2034,33 @@
               </select>
             </div>
 
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              ${navUrl ? `
-                <a href="${navUrl}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="padding: 6px 12px; font-size: 0.8rem; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; background: #0f9d58; color: #fff;" title="Abrir ruta directa en Google Maps para el chofer">
+            <div style="display: flex; gap: 7px; flex-wrap: wrap;">
+              <button type="button" class="btn-secondary" style="padding: 6px 11px; font-size: 0.8rem; font-weight:700;" data-action="edit-order" data-order-id="${escapeHtmlAdmin(order.id)}" title="Editar factura, productos, delivery o teléfono">
+                ✏️ Editar
+              </button>
+              ${(hasDelivery && navUrl) ? `
+                <a href="${navUrl}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="padding: 6px 11px; font-size: 0.8rem; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; background: #0f9d58; color: #fff;" title="Abrir ruta directa en Google Maps para el repartidor">
                   🚗 Ruta en Maps
                 </a>
               ` : ''}
-              ${voucher ? `
-                <button class="btn-secondary" style="padding: 6px 12px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 4px; border-color: var(--ty-primary); font-weight: 700;" data-action="view-voucher" data-order-id="${order.id}">
-                  📸 Ver Comprobante
+              ${hasDelivery ? `
+                <button type="button" class="btn-route-view" data-action="view-route" data-order-id="${escapeHtmlAdmin(order.id)}" title="Ver mapa de ruta Tienda → Destino">
+                  🗺️ Ver Ruta
+                </button>
+                <button type="button" class="btn-motorizado" data-action="send-motorizado" data-order-id="${escapeHtmlAdmin(order.id)}" title="Enviar despacho con GPS al motorizado por WhatsApp">
+                  🛵 Motorizado
                 </button>
               ` : ''}
-              <button class="btn-whatsapp-outline" style="padding: 6px 12px; font-size: 0.8rem;" data-action="notify-client" data-order-id="${order.id}">
+              ${voucher ? `
+                <button class="btn-secondary" style="padding: 6px 11px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 4px; border-color: var(--ty-primary); font-weight: 700;" data-action="view-voucher" data-order-id="${escapeHtmlAdmin(order.id)}">
+                  📸 Comprobante
+                </button>
+              ` : ''}
+              <button class="btn-whatsapp-outline" style="padding: 6px 11px; font-size: 0.8rem;" data-action="notify-client" data-order-id="${escapeHtmlAdmin(order.id)}">
                 📲 Notificar
               </button>
-              <button class="btn-secondary" style="padding: 6px 12px; font-size: 0.8rem;" data-action="print-ticket" data-order-id="${order.id}">
-                📄 Comprobante
+              <button class="btn-secondary" style="padding: 6px 11px; font-size: 0.8rem;" data-action="print-ticket" data-order-id="${escapeHtmlAdmin(order.id)}">
+                📄 Nota
               </button>
             </div>
           </div>
@@ -1502,17 +2075,77 @@
         const newStatus = select.value;
         const order = state.orders.find(o => o.id === orderId);
         if (order) {
+          const wasVoided = isSaleVoided(order);
           order.estado = newStatus;
+          const nowVoided = isSaleVoided(order);
+          order.anulada = nowVoided;
+
+          // Ajustar stock si pasa a Cancelado o se reactiva desde Cancelado
+          const stockUpdates = [];
+          if (!wasVoided && nowVoided) {
+            (order.items || []).forEach(it => {
+              if (it.id) {
+                const prod = (state.products || []).find(p => p.id === it.id);
+                if (prod) {
+                  prod.stockActual = Number(prod.stockActual || 0) + Number(it.qty || it.quantity || 1);
+                  stockUpdates.push({ productId: prod.id, newStock: prod.stockActual });
+                }
+              }
+            });
+          } else if (wasVoided && !nowVoided) {
+            (order.items || []).forEach(it => {
+              if (it.id) {
+                const prod = (state.products || []).find(p => p.id === it.id);
+                if (prod) {
+                  prod.stockActual = Math.max(0, Number(prod.stockActual || 0) - Number(it.qty || it.quantity || 1));
+                  stockUpdates.push({ productId: prod.id, newStock: prod.stockActual });
+                }
+              }
+            });
+          }
+
+          // Sincronizar automáticamente el Ingreso en Finanzas / Balance de Cajas / Reporte Z
+          syncOrderFinanceEntry(order, true);
+
           saveState();
           renderAdminDashboard();
           renderSalesModule();
+          renderFinancesTable();
+          renderInventoryTable();
           renderAdminOrders(filterStatus);
-          showToast(`Pedido #${orderId} actualizado a "${newStatus}"`, "success");
+
+          const accName = normalizePaymentAccount(order.metodoPago || 'Pago Móvil');
+          const finNote = isSaleEffective(order)
+            ? ` · Contabilizado en ${accName}`
+            : ` · Retirado de caja`;
+          showToast(`Pedido #${orderId} → "${newStatus}"${finNote}`, "success");
 
           if (state.config.sheetsApiUrl) {
-            syncWithSheets('update_order_status', { orderId: orderId, newStatus: newStatus });
+            syncWithSheets('update_order_status', { orderId: orderId, newStatus: newStatus }, true);
+            stockUpdates.forEach(u => syncWithSheets('update_stock', u, true));
           }
         }
+      });
+    });
+
+    container.querySelectorAll('[data-action="edit-order"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const order = state.orders.find(o => o.id === btn.dataset.orderId);
+        if (order) openDirectSaleModal(order);
+      });
+    });
+
+    container.querySelectorAll('[data-action="view-route"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const order = state.orders.find(o => o.id === btn.dataset.orderId);
+        if (order) openRouteViewerModal(order);
+      });
+    });
+
+    container.querySelectorAll('[data-action="send-motorizado"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const order = state.orders.find(o => o.id === btn.dataset.orderId);
+        if (order) sendOrderToMotorizadoWhatsApp(order);
       });
     });
 
@@ -1555,7 +2188,7 @@
 
           window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`, '_blank');
         } else {
-          showToast("El pedido no tiene un número de teléfono válido.", "error");
+          showToast("El pedido no tiene un número de teléfono válido. Toca ✏️ Editar para corregirlo.", "error");
         }
       });
     });
@@ -1564,15 +2197,7 @@
       btn.addEventListener('click', () => {
         const order = state.orders.find(o => o.id === btn.dataset.orderId);
         if (order) {
-          showQuoteModal({
-            id: order.id,
-            fecha: order.fecha,
-            cliente: order.cliente,
-            telefono: order.telefono,
-            salonAcademia: order.instagram || "Cliente Tiendas Yolo",
-            items: order.items,
-            subtotalUSD: order.subtotalUSD
-          });
+          showQuoteModal(Object.assign({}, order, { isSaleReceipt: true }));
         }
       });
     });
@@ -1716,6 +2341,15 @@
 
     const inValEl = document.getElementById('fin-pill-in-val');
     if (inValEl) inValEl.textContent = `$${totalIn.toFixed(2)}`;
+    const periodSalesForDel = (state.orders || []).filter(o => isSaleEffective(o) && matchesFinancePeriod(o.fecha, period));
+    const periodDelOrders = periodSalesForDel.filter(o => getOrderDeliveryUSD(o) > 0);
+    const periodDelUsd = periodDelOrders.reduce((s, o) => s + getOrderDeliveryUSD(o), 0);
+    const finDelSubEl = document.getElementById('fin-pill-deliveries-sub');
+    if (finDelSubEl) {
+      finDelSubEl.textContent = periodDelOrders.length > 0
+        ? `Incluye ${periodDelOrders.length} ${periodDelOrders.length === 1 ? 'delivery' : 'deliveries'}: $${periodDelUsd.toFixed(2)} (${formatBsVE(periodDelUsd * rate)})`
+        : 'Ventas & mostrador';
+    }
     const cogsValEl = document.getElementById('fin-pill-cogs-val');
     if (cogsValEl) cogsValEl.textContent = `$${totalCogs.toFixed(2)}`;
     const outValEl = document.getElementById('fin-pill-out-val');
@@ -2110,10 +2744,10 @@
           <span class="status-badge" style="background:#fdf2f6; color:#701a49; border:1px solid var(--border-rose);">${c.nivelFidelidad || 'Manicurista VIP'}</span>
         </div>
         <div style="font-size:0.84rem; color:var(--text-secondary);">
-          <div>📱 <strong>WhatsApp:</strong> ${c.telefono}</div>
-          ${c.instagram ? `<div>📸 <strong>Instagram:</strong> ${c.instagram}</div>` : ''}
-          ${c.salonNegocio ? `<div>🏪 <strong>Salón:</strong> ${c.salonNegocio}</div>` : ''}
-          <div>📍 <strong>Zona:</strong> ${c.zonaMaracaibo || 'Maracaibo'}</div>
+          <div>📱 <strong>WhatsApp:</strong> ${(c.telefono && !isSheetFormulaError(c.telefono)) ? escapeHtmlAdmin(c.telefono) : '<span class="phone-fix-badge">⚠️ Teléfono por corregir</span>'}</div>
+          ${c.instagram ? `<div>📸 <strong>Instagram:</strong> ${escapeHtmlAdmin(c.instagram)}</div>` : ''}
+          ${c.salonNegocio ? `<div>🏪 <strong>Salón:</strong> ${escapeHtmlAdmin(c.salonNegocio)}</div>` : ''}
+          <div>📍 <strong>Zona:</strong> ${escapeHtmlAdmin(c.zonaMaracaibo || 'Maracaibo')}</div>
         </div>
         <div style="background:var(--bg-subtle); padding:8px 12px; border-radius:var(--radius-sm); font-size:0.8rem; display:flex; justify-content:space-between; border:1px solid var(--border-light);">
           <span>Pedidos: <strong>${c.totalPedidos || 1}</strong></span>
@@ -2168,16 +2802,33 @@
     const quoteId = quoteData ? quoteData.id : "COT-" + new Date().getFullYear() + "-" + ("0000" + ((state.quotes ? state.quotes.length : 0) + 1)).slice(-4);
     const dateStr = quoteData ? formatDateVE(quoteData.fecha) : new Date().toLocaleDateString('es-VE');
     const clientName = quoteData ? quoteData.cliente : "Academia de Uñas";
-    const clientPhone = quoteData ? (quoteData.telefono || '-') : "0414-6553430";
+    const clientPhone = quoteData ? (cleanSheetText(quoteData.telefono) || '-') : "0414-6553430";
     const clientSalon = quoteData ? (quoteData.salonAcademia || quoteData.salon || "Cliente Tiendas Yolo") : "Salón VIP";
-    const subtotalUSD = quoteData ? Number(quoteData.totalUSD || quoteData.subtotalUSD || 0) : 0;
-    const items = quoteData ? quoteData.items : [];
-    const grandTotalBs = subtotalUSD * rate;
+    const items = quoteData ? (quoteData.items || []) : [];
+    const deliveryUSD = quoteData ? getOrderDeliveryUSD(quoteData) : 0;
+    const discountUSD = quoteData ? Number(quoteData.descuentoUSD || 0) : 0;
+    const itemsSumUSD = items.reduce((s, it) => {
+      const q = Number(it.qty || it.quantity || 1);
+      const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
+      return s + (Number(it.total !== undefined ? it.total : (q * p)));
+    }, 0);
+    const subtotalUSD = quoteData
+      ? (Number(quoteData.subtotalUSD) > 0 ? Number(quoteData.subtotalUSD) : (itemsSumUSD > 0 ? itemsSumUSD : Math.max(0, Number(quoteData.totalUSD || 0) - deliveryUSD + discountUSD)))
+      : 0;
+    const grandTotalUSD = quoteData && quoteData.totalUSD !== undefined
+      ? Number(quoteData.totalUSD)
+      : Math.max(0, subtotalUSD - discountUSD) + deliveryUSD;
+    const subtotalBs = subtotalUSD * rate;
+    const discountBs = discountUSD * rate;
+    const deliveryBs = deliveryUSD * rate;
+    const grandTotalBs = quoteData && Number(quoteData.totalBs) > 0
+      ? Number(quoteData.totalBs)
+      : (grandTotalUSD * rate);
 
     document.getElementById('print-quote-id').textContent = quoteId;
     document.getElementById('print-quote-date').textContent = dateStr;
     document.getElementById('print-quote-validity').textContent = isReceipt
-      ? `Pagado (${quoteData.metodoPago || 'Efectivo'}${quoteData.canalVenta ? ' · ' + quoteData.canalVenta : ''})`
+      ? `${quoteData.estado || 'Confirmado'} (${normalizePaymentAccount(quoteData.metodoPago || 'Pago Móvil')}${quoteData.canalVenta ? ' · ' + quoteData.canalVenta : ''})`
       : "7 días hábiles";
     document.getElementById('print-quote-rate').textContent = 'Bolívares (Bs.) y Ref. $';
     document.getElementById('print-client-name').textContent = clientName;
@@ -2204,10 +2855,45 @@
       `;
     }).join('');
 
-    document.getElementById('print-quote-subtotal-bs').textContent = formatBsVE(grandTotalBs);
+    document.getElementById('print-quote-subtotal-bs').textContent = formatBsVE(subtotalBs);
     document.getElementById('print-quote-subtotal-usd').textContent = `Ref. $${subtotalUSD.toFixed(2)}`;
+
+    const discRow = document.getElementById('print-quote-discount-row');
+    if (discRow) {
+      discRow.style.display = discountUSD > 0 ? '' : 'none';
+      const dBs = document.getElementById('print-quote-discount-bs');
+      const dUsd = document.getElementById('print-quote-discount-usd');
+      if (dBs) dBs.textContent = `-${formatBsVE(discountBs)}`;
+      if (dUsd) dUsd.textContent = `-$${discountUSD.toFixed(2)}`;
+    }
+
+    const delRow = document.getElementById('print-quote-delivery-row');
+    if (delRow) {
+      delRow.style.display = deliveryUSD > 0 ? '' : 'none';
+      const delLbl = document.getElementById('print-quote-delivery-label');
+      const delKm = quoteData && (quoteData.deliveryKm || quoteData.deliveryDistanceKm);
+      if (delLbl) delLbl.textContent = `🛵 Delivery Maracaibo${delKm ? ` (${delKm} km)` : ''}:`;
+      const dlBs = document.getElementById('print-quote-delivery-bs');
+      const dlUsd = document.getElementById('print-quote-delivery-usd');
+      if (dlBs) dlBs.textContent = formatBsVE(deliveryBs);
+      if (dlUsd) dlUsd.textContent = `Ref. $${deliveryUSD.toFixed(2)}`;
+    }
+
     document.getElementById('print-quote-grand-bs').textContent = formatBsVE(grandTotalBs);
-    document.getElementById('print-quote-grand-usd').textContent = `Ref. $${subtotalUSD.toFixed(2)}`;
+    document.getElementById('print-quote-grand-usd').textContent = `Ref. $${grandTotalUSD.toFixed(2)}`;
+
+    const payMetaEl = document.getElementById('print-quote-payment-meta');
+    if (payMetaEl) {
+      if (isReceipt && quoteData) {
+        const payAcc = normalizePaymentAccount(quoteData.metodoPago || 'Pago Móvil');
+        const refTxt = quoteData.referenciaPago ? ` · <strong>Ref. Bancaria:</strong> ${escapeHtmlAdmin(quoteData.referenciaPago)}` : '';
+        const delTxt = deliveryUSD > 0 ? ` · <strong>Entrega:</strong> Delivery (${escapeHtmlAdmin(quoteData.direccion || 'Maracaibo')})` : ' · <strong>Entrega:</strong> Pickup / Retiro';
+        payMetaEl.innerHTML = `💳 <strong>Pago:</strong> ${escapeHtmlAdmin(payAcc)}${refTxt}${delTxt}`;
+        payMetaEl.style.display = 'block';
+      } else {
+        payMetaEl.style.display = 'none';
+      }
+    }
 
     updateProductBcvLivePreview();
     modal.style.display = 'flex';
@@ -2220,15 +2906,25 @@
     const modal = document.getElementById('modal-daily-close-report');
     if (!modal) return;
 
+    reconcileDeliveredOrdersFinances(false);
     const rate = getActiveStoreRate();
     const today = getLocalDateISO();
     const nowTime = new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
 
     // Filtrar movimientos de hoy en hora local Venezuela (o consolidado si hoy no hay)
+    let usingToday = true;
     let todaysMovements = (state.finances || []).filter(f => matchesDatePeriod(f.fecha, 'today'));
     if (todaysMovements.length === 0) {
       todaysMovements = state.finances || [];
+      usingToday = false;
     }
+
+    const reportOrders = (state.orders || []).filter(o =>
+      isSaleEffective(o) && (!usingToday || matchesDatePeriod(o.fecha, 'today'))
+    );
+    const delOrders = reportOrders.filter(o => getOrderDeliveryUSD(o) > 0);
+    const delTotalUSD = delOrders.reduce((s, o) => s + getOrderDeliveryUSD(o), 0);
+    const delTotalBs = delTotalUSD * rate;
 
     let cashUSD = 0;
     let pmUSD = 0;
@@ -2255,7 +2951,7 @@
     const netBalanceBs = netBalanceUSD * rate;
     const pmBs = pmUSD * rate;
 
-    document.getElementById('rz-date').textContent = formatDateVE(today);
+    document.getElementById('rz-date').textContent = usingToday ? formatDateVE(today) : `${formatDateVE(today)} (Consolidado)`;
     document.getElementById('rz-time').textContent = nowTime;
     document.getElementById('rz-rate').textContent = `${formatBsVE(rate)} / $`;
     document.getElementById('rz-cash-usd').textContent = `$${cashUSD.toFixed(2)}`;
@@ -2266,6 +2962,8 @@
     const rzZelleEl = document.getElementById('rz-zelle-usd');
     if (rzZelleEl) rzZelleEl.textContent = `$${zelleUSD.toFixed(2)}`;
     document.getElementById('rz-total-sales').textContent = `$${totalSales.toFixed(2)}`;
+    const rzDelEl = document.getElementById('rz-deliveries-summary');
+    if (rzDelEl) rzDelEl.textContent = `${delOrders.length} · $${delTotalUSD.toFixed(2)} (${formatBsVE(delTotalBs)})`;
     document.getElementById('rz-total-expenses').textContent = `$${totalExpenses.toFixed(2)}`;
     document.getElementById('rz-net-balance').textContent = `$${netBalanceUSD.toFixed(2)}`;
     document.getElementById('rz-net-bs').textContent = formatBsVE(netBalanceBs);
@@ -2361,10 +3059,14 @@
   function renderSalesModule() {
     const rate = getActiveStoreRate();
 
-    // Badge en pestaña: ventas efectivas de HOY
+    // Badge en pestaña: ventas efectivas del mes (con detalle de hoy en tooltip para evitar confusión de "0" al cambiar de día)
     const todayCount = (state.orders || []).filter(o => isSaleEffective(o) && matchesDatePeriod(o.fecha, 'today')).length;
+    const monthCount = (state.orders || []).filter(o => isSaleEffective(o) && matchesDatePeriod(o.fecha, 'month')).length;
     const tabBadge = document.getElementById('admin-sales-today-count');
-    if (tabBadge) tabBadge.textContent = todayCount;
+    if (tabBadge) {
+      tabBadge.textContent = monthCount;
+      tabBadge.title = `Ventas efectivas este mes: ${monthCount} · Hoy: ${todayCount}`;
+    }
 
     const { filtered, counts } = getFilteredSalesList();
 
@@ -2384,13 +3086,17 @@
     const activeFiltered = filtered.filter(o => !isSaleVoided(o));
     const totalUSD = activeFiltered.reduce((s, o) => s + Number(o.totalUSD || 0), 0);
     const totalBs = totalUSD * rate;
+    const delOrders = activeFiltered.filter(o => getOrderDeliveryUSD(o) > 0);
+    const totalDelUSD = delOrders.reduce((s, o) => s + getOrderDeliveryUSD(o), 0);
+    const totalDelBs = totalDelUSD * rate;
+    const totalMerchUSD = activeFiltered.reduce((s, o) => s + computeSaleMerchandiseUSD(o), 0);
     const totalUnits = activeFiltered.reduce((s, o) => {
       const units = (o.items || []).reduce((u, it) => u + Number(it.qty || it.quantity || 1), 0);
       return s + (units || 1);
     }, 0);
     const totalCostUSD = activeFiltered.reduce((s, o) => s + computeSaleCostUSD(o), 0);
-    const totalProfitUSD = computeRealProfitFromBcvTotal(totalUSD, totalCostUSD);
-    const marginPct = totalUSD > 0 ? ((totalProfitUSD / (totalProfitUSD + totalCostUSD || totalUSD)) * 100).toFixed(1) : '0';
+    const totalProfitUSD = totalMerchUSD - totalCostUSD;
+    const marginPct = totalMerchUSD > 0 ? ((totalProfitUSD / totalMerchUSD) * 100).toFixed(1) : '0';
     const avgTicket = activeFiltered.length > 0 ? (totalUSD / activeFiltered.length) : 0;
 
     const elTotalUsd = document.getElementById('sales-kpi-total-usd');
@@ -2406,7 +3112,12 @@
     const elProfit = document.getElementById('sales-kpi-profit-usd');
     if (elProfit) elProfit.textContent = `$${totalProfitUSD.toFixed(2)}`;
     const elMargin = document.getElementById('sales-kpi-margin');
-    if (elMargin) elMargin.textContent = `Margen: ${marginPct}%`;
+    if (elMargin) elMargin.textContent = `Margen mercancía: ${marginPct}%`;
+
+    const elDelUsd = document.getElementById('sales-kpi-deliveries-usd');
+    if (elDelUsd) elDelUsd.textContent = `$${totalDelUSD.toFixed(2)}`;
+    const elDelSub = document.getElementById('sales-kpi-deliveries-sub');
+    if (elDelSub) elDelSub.textContent = `${formatBsVE(totalDelBs)} · ${delOrders.length} ${delOrders.length === 1 ? 'delivery' : 'deliveries'}`;
 
     // Desglose por método de pago
     const methodsBox = document.getElementById('sales-kpi-methods');
@@ -2431,20 +3142,29 @@
     if (!tbody || !mobileBox) return;
 
     if (filtered.length === 0) {
+      const showMonthHint = state.salesPeriod === 'today' && monthCount > 0;
       const emptyMsg = `
         <div style="text-align:center; padding:32px 16px; color:var(--text-muted);">
           <div style="font-size:2.2rem; margin-bottom:8px;">🧾</div>
           <p style="font-weight:700; color:var(--text-main); margin-bottom:4px;">No hay ventas registradas en este período</p>
           <p style="font-size:0.84rem; margin-bottom:14px;">Registra tus ventas por WhatsApp, teléfono o en persona con el botón <strong>➕ Registrar Venta Directa</strong>.</p>
-          <button type="button" class="btn-primary" data-action="empty-open-sale" style="padding:8px 18px; font-size:0.84rem;">➕ Registrar primera venta</button>
+          <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
+            <button type="button" class="btn-primary" data-action="empty-open-sale" style="padding:8px 18px; font-size:0.84rem;">➕ Registrar Venta</button>
+            ${showMonthHint ? `<button type="button" class="btn-secondary" data-action="empty-switch-month" style="padding:8px 16px; font-size:0.84rem;">📅 Ver ${monthCount} ventas de Este Mes</button>` : ''}
+          </div>
         </div>
       `;
       tbody.innerHTML = `<tr><td colspan="8">${emptyMsg}</td></tr>`;
       mobileBox.innerHTML = emptyMsg;
-      const emptyBtn1 = tbody.querySelector('[data-action="empty-open-sale"]');
-      if (emptyBtn1) emptyBtn1.addEventListener('click', openDirectSaleModal);
-      const emptyBtn2 = mobileBox.querySelector('[data-action="empty-open-sale"]');
-      if (emptyBtn2) emptyBtn2.addEventListener('click', openDirectSaleModal);
+      [tbody, mobileBox].forEach(root => {
+        const eb = root.querySelector('[data-action="empty-open-sale"]');
+        if (eb) eb.addEventListener('click', () => openDirectSaleModal(null, 'pickup'));
+        const mb = root.querySelector('[data-action="empty-switch-month"]');
+        if (mb) mb.addEventListener('click', () => {
+          const monthBtn = document.querySelector('.btn-sales-period[data-sales-period="month"]');
+          if (monthBtn) monthBtn.click();
+        });
+      });
       return;
     }
 
@@ -2452,9 +3172,13 @@
     tbody.innerHTML = filtered.map(sale => {
       const voided = isSaleVoided(sale);
       const saleUsd = Number(sale.totalUSD || 0);
-      const saleBs = saleUsd * rate;
+      const saleBs = Number(sale.totalBs) > 0 ? Number(sale.totalBs) : (saleUsd * rate);
+      const delUsd = getOrderDeliveryUSD(sale);
+      const merchUsd = computeSaleMerchandiseUSD(sale);
       const saleCost = computeSaleCostUSD(sale);
-      const saleProfit = computeRealProfitFromBcvTotal(saleUsd, saleCost);
+      const saleProfit = merchUsd - saleCost;
+      const phoneErr = !!sale.telefonoError || isSheetFormulaError(sale.telefono);
+      const cleanTel = cleanSheetText(sale.telefono);
       const itemsHtml = (sale.items || []).map(it => {
         const q = Number(it.qty || it.quantity || 1);
         const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
@@ -2471,10 +3195,11 @@
           <td>
             <div class="order-id-badge" style="font-size:0.74rem; margin-bottom:4px; display:inline-block;">${escapeHtmlAdmin(sale.id)}</div>
             <div>${getChannelBadgeHTML(sale)}</div>
+            ${delUsd > 0 ? `<div style="margin-top:3px;"><span class="order-delivery-pill" style="margin-left:0;">🛵 Delivery $${delUsd.toFixed(2)}</span></div>` : ''}
           </td>
           <td>
             <strong>${escapeHtmlAdmin(sale.cliente || 'Clienta')}</strong>
-            ${sale.telefono ? `<div style="font-size:0.74rem; color:var(--text-secondary);">📱 ${escapeHtmlAdmin(sale.telefono)}</div>` : ''}
+            ${cleanTel ? `<div style="font-size:0.74rem; color:var(--text-secondary);">📱 ${escapeHtmlAdmin(cleanTel)}</div>` : (phoneErr ? `<div style="margin-top:2px;"><span class="phone-fix-badge">⚠️ Teléfono por corregir</span></div>` : '')}
             ${sale.salon ? `<div style="font-size:0.72rem; color:var(--text-muted);">${escapeHtmlAdmin(sale.salon)}</div>` : ''}
           </td>
           <td style="font-size:0.82rem; max-width:260px;">${itemsHtml}</td>
@@ -2484,16 +3209,17 @@
           </td>
           <td style="white-space:nowrap;">
             <strong style="color:var(--ty-primary); font-size:0.95rem;">${formatBsVE(saleBs)}</strong>
-            <div style="font-size:0.74rem; color:var(--text-secondary);">Ref. $${saleUsd.toFixed(2)}</div>
+            <div style="font-size:0.74rem; color:var(--text-secondary);">Ref. $${saleUsd.toFixed(2)}${delUsd > 0 ? ` (incl. $${delUsd.toFixed(2)} del.)` : ''}</div>
           </td>
           <td style="white-space:nowrap;">
             <strong style="color:${voided ? 'var(--text-muted)' : '#10b981'};">${voided ? '$0.00' : `+$${saleProfit.toFixed(2)}`}</strong>
           </td>
           <td style="white-space:nowrap;">
             <div style="display:flex; gap:5px; flex-wrap:nowrap;">
-              <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.74rem;" data-sale-action="receipt" data-sale-id="${sale.id}" title="Ver / Imprimir Nota de Venta">📄</button>
-              <button type="button" class="btn-whatsapp-outline" style="padding:4px 8px; font-size:0.74rem;" data-sale-action="wa" data-sale-id="${sale.id}" title="Enviar comprobante por WhatsApp">📲</button>
-              ${(!voided && sale.origen === 'directa') ? `<button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.74rem; color:#ef4444; border-color:rgba(239,68,68,0.35);" data-sale-action="void" data-sale-id="${sale.id}" title="Anular venta y devolver stock">↩️</button>` : ''}
+              <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.74rem;" data-sale-action="edit" data-sale-id="${escapeHtmlAdmin(sale.id)}" title="Editar factura / ajustar productos o delivery">✏️</button>
+              <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.74rem;" data-sale-action="receipt" data-sale-id="${escapeHtmlAdmin(sale.id)}" title="Ver / Imprimir Nota de Venta">📄</button>
+              <button type="button" class="btn-whatsapp-outline" style="padding:4px 8px; font-size:0.74rem;" data-sale-action="wa" data-sale-id="${escapeHtmlAdmin(sale.id)}" title="Enviar comprobante por WhatsApp">📲</button>
+              ${(!voided && sale.origen === 'directa') ? `<button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.74rem; color:#ef4444; border-color:rgba(239,68,68,0.35);" data-sale-action="void" data-sale-id="${escapeHtmlAdmin(sale.id)}" title="Anular venta y devolver stock">↩️</button>` : ''}
             </div>
           </td>
         </tr>
@@ -2504,8 +3230,12 @@
     mobileBox.innerHTML = filtered.map(sale => {
       const voided = isSaleVoided(sale);
       const saleUsd = Number(sale.totalUSD || 0);
-      const saleBs = saleUsd * rate;
-      const saleProfit = computeRealProfitFromBcvTotal(saleUsd, computeSaleCostUSD(sale));
+      const saleBs = Number(sale.totalBs) > 0 ? Number(sale.totalBs) : (saleUsd * rate);
+      const delUsd = getOrderDeliveryUSD(sale);
+      const merchUsd = computeSaleMerchandiseUSD(sale);
+      const saleProfit = merchUsd - computeSaleCostUSD(sale);
+      const phoneErr = !!sale.telefonoError || isSheetFormulaError(sale.telefono);
+      const cleanTel = cleanSheetText(sale.telefono);
       const itemsHtml = (sale.items || []).map(it => {
         const q = Number(it.qty || it.quantity || 1);
         const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
@@ -2517,14 +3247,16 @@
         <div class="sales-mobile-card ${voided ? 'sales-row-voided' : ''}">
           <div class="sales-mobile-card-top">
             <div>
-              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
+              <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-bottom:4px;">
                 <span class="order-id-badge" style="font-size:0.72rem;">${escapeHtmlAdmin(sale.id)}</span>
                 ${getChannelBadgeHTML(sale)}
+                ${delUsd > 0 ? `<span class="order-delivery-pill" style="margin-left:0;">🛵 $${delUsd.toFixed(2)}</span>` : ''}
               </div>
               <strong style="font-size:0.96rem; color:var(--text-main);">${escapeHtmlAdmin(sale.cliente || 'Clienta')}</strong>
               <div style="font-size:0.75rem; color:var(--text-muted);">
-                📅 ${formatDateVE(sale.fecha)}${sale.hora ? ' · ' + escapeHtmlAdmin(sale.hora) : ''}${sale.telefono ? ' · 📱 ' + escapeHtmlAdmin(sale.telefono) : ''}
+                📅 ${formatDateVE(sale.fecha)}${sale.hora ? ' · ' + escapeHtmlAdmin(sale.hora) : ''}${cleanTel ? ' · 📱 ' + escapeHtmlAdmin(cleanTel) : ''}
               </div>
+              ${phoneErr ? `<div style="margin-top:3px;"><span class="phone-fix-badge">⚠️ Teléfono por corregir</span></div>` : ''}
             </div>
             <div style="text-align:right; flex-shrink:0;">
               <div style="font-size:1.02rem; font-weight:800; color:var(--ty-primary);">${formatBsVE(saleBs)}</div>
@@ -2532,19 +3264,23 @@
             </div>
           </div>
 
-          <div class="sales-mobile-card-items">${itemsHtml}</div>
+          <div class="sales-mobile-card-items">
+            ${itemsHtml}
+            ${delUsd > 0 ? `<div style="color:#b45309; font-weight:700; margin-top:3px;">🛵 Delivery: ${formatBsVE(delUsd * rate)} (Ref. $${delUsd.toFixed(2)})</div>` : ''}
+          </div>
 
           <div class="sales-mobile-card-meta">
             <span class="sales-pay-pill">${getPaymentIcon(sale.metodoPago)}${sale.referenciaPago ? ` · #${escapeHtmlAdmin(sale.referenciaPago)}` : ''}</span>
             <span style="color:${voided ? 'var(--text-muted)' : '#10b981'}; font-weight:700;">
-              ${voided ? 'Anulada' : `Ganancia est: +$${saleProfit.toFixed(2)}`}
+              ${voided ? 'Anulada' : `Ganancia: +$${saleProfit.toFixed(2)}`}
             </span>
           </div>
 
           <div class="sales-mobile-card-actions">
-            <button type="button" class="btn-secondary" style="flex:1; justify-content:center; padding:6px 10px; font-size:0.78rem;" data-sale-action="receipt" data-sale-id="${sale.id}">📄 Nota</button>
-            <button type="button" class="btn-whatsapp-outline" style="flex:1; justify-content:center; padding:6px 10px; font-size:0.78rem;" data-sale-action="wa" data-sale-id="${sale.id}">📲 WhatsApp</button>
-            ${(!voided && sale.origen === 'directa') ? `<button type="button" class="btn-secondary" style="padding:6px 10px; font-size:0.78rem; color:#ef4444; border-color:rgba(239,68,68,0.35);" data-sale-action="void" data-sale-id="${sale.id}">↩️ Anular</button>` : ''}
+            <button type="button" class="btn-secondary" style="flex:1; justify-content:center; padding:6px 8px; font-size:0.78rem; font-weight:700;" data-sale-action="edit" data-sale-id="${escapeHtmlAdmin(sale.id)}">✏️ Editar</button>
+            <button type="button" class="btn-secondary" style="flex:1; justify-content:center; padding:6px 8px; font-size:0.78rem;" data-sale-action="receipt" data-sale-id="${escapeHtmlAdmin(sale.id)}">📄 Nota</button>
+            <button type="button" class="btn-whatsapp-outline" style="flex:1; justify-content:center; padding:6px 8px; font-size:0.78rem;" data-sale-action="wa" data-sale-id="${escapeHtmlAdmin(sale.id)}">📲 WA</button>
+            ${(!voided && sale.origen === 'directa') ? `<button type="button" class="btn-secondary" style="padding:6px 8px; font-size:0.78rem; color:#ef4444; border-color:rgba(239,68,68,0.35);" data-sale-action="void" data-sale-id="${escapeHtmlAdmin(sale.id)}" title="Anular">↩️</button>` : ''}
           </div>
         </div>
       `;
@@ -2558,7 +3294,9 @@
           const saleId = btn.dataset.saleId;
           const sale = (state.orders || []).find(o => o.id === saleId);
           if (!sale) return;
-          if (action === 'receipt') {
+          if (action === 'edit') {
+            openDirectSaleModal(sale);
+          } else if (action === 'receipt') {
             showQuoteModal(Object.assign({}, sale, { isSaleReceipt: true }));
           } else if (action === 'wa') {
             sendSaleWhatsAppReceipt(sale);
@@ -2573,7 +3311,10 @@
   function sendSaleWhatsAppReceipt(sale) {
     const rate = getActiveStoreRate();
     const totalUsd = Number(sale.totalUSD || 0);
-    const totalBs = totalUsd * rate;
+    const totalBs = Number(sale.totalBs) > 0 ? Number(sale.totalBs) : (totalUsd * rate);
+    const delUsd = getOrderDeliveryUSD(sale);
+    const descUsd = Number(sale.descuentoUSD || 0);
+    const subUsd = Number(sale.subtotalUSD !== undefined ? sale.subtotalUSD : Math.max(0, totalUsd - delUsd + descUsd));
     const lines = (sale.items || []).map(it => {
       const q = Number(it.qty || it.quantity || 1);
       const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
@@ -2582,17 +3323,25 @@
       return `• ${q}x ${it.nombre}${tono} — ${formatBsVE(lineBs)} (Ref. $${(q * p).toFixed(2)})`;
     }).join('\n');
 
+    const breakdownLines =
+      (delUsd > 0 || descUsd > 0)
+        ? `🛍️ *Subtotal Productos:* ${formatBsVE(subUsd * rate)} (Ref. $${subUsd.toFixed(2)})\n` +
+          (descUsd > 0 ? `🏷️ *Descuento:* -${formatBsVE(descUsd * rate)} (-$${descUsd.toFixed(2)})\n` : '') +
+          (delUsd > 0 ? `🛵 *Delivery${sale.deliveryKm ? ` (${sale.deliveryKm} km)` : ''}:* ${formatBsVE(delUsd * rate)} (Ref. $${delUsd.toFixed(2)})\n${sale.direccion ? `📍 *Dirección:* ${sale.direccion}\n` : ''}` : '')
+        : '';
+
     const msg =
       `✨ *TIENDAS YOLO® — COMPROBANTE DE COMPRA*\n` +
       `🧾 *Folio:* ${sale.id}\n` +
       `📅 *Fecha:* ${formatDateVE(sale.fecha)}\n` +
       `👤 *Clienta:* ${sale.cliente || 'Clienta'}\n\n` +
       `🛍️ *Detalle:*\n${lines}\n\n` +
-      `💎 *Total:* ${formatBsVE(totalBs)} (Ref. $${totalUsd.toFixed(2)})\n` +
+      `${breakdownLines}` +
+      `💎 *Total Cobrado:* ${formatBsVE(totalBs)} (Ref. $${totalUsd.toFixed(2)})\n` +
       `💳 *Método de pago:* ${normalizePaymentAccount(sale.metodoPago)}${sale.referenciaPago ? ` (Ref: ${sale.referenciaPago})` : ''}\n\n` +
       `_¡Gracias por tu compra en Tiendas Yolo® Maracaibo!_ 🌸`;
 
-    let phone = String(sale.telefono || '').replace(/\D/g, '');
+    let phone = String(cleanSheetText(sale.telefono) || '').replace(/\D/g, '');
     if (phone) {
       if (!phone.startsWith('58')) phone = '58' + phone.replace(/^0+/, '');
       window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank');
@@ -2625,8 +3374,8 @@
       }
     });
 
-    // Eliminar ingreso vinculado de Caja / Libro Diario local
-    state.finances = (state.finances || []).filter(f => f.saleId !== sale.id && f.idReferencia !== sale.id);
+    // Eliminar ingreso vinculado de Caja / Libro Diario (local + nube)
+    syncOrderFinanceEntry(sale, true);
 
     // Ajustar historial de clienta si existía
     if (sale.cliente) {
@@ -2762,13 +3511,147 @@
     }
   }
 
+  let dsOriginalOrderSnapshot = null;
+
+  function setDirectSaleDeliveryMode(mode, options = {}) {
+    const isDel = mode === 'delivery-maracaibo';
+    const modeInput = document.getElementById('ds-delivery-mode');
+    const pickupBtn = document.getElementById('btn-ds-mode-pickup');
+    const delBtn = document.getElementById('btn-ds-mode-delivery');
+    const delBox = document.getElementById('ds-delivery-details-box');
+    const feeInp = document.getElementById('ds-delivery-fee-usd');
+    const statusSel = document.getElementById('ds-order-status');
+
+    if (modeInput) modeInput.value = isDel ? 'delivery-maracaibo' : 'pickup';
+    if (pickupBtn) pickupBtn.classList.toggle('active', !isDel);
+    if (delBtn) delBtn.classList.toggle('active', isDel);
+    if (delBox) delBox.style.display = isDel ? 'flex' : 'none';
+
+    if (!isDel && !options.preserveFee && feeInp) {
+      feeInp.value = '0.00';
+    }
+    if (!options.preserveStatus && statusSel && !document.getElementById('ds-edit-order-id')?.value) {
+      statusSel.value = isDel ? 'Confirmado' : 'Entregado';
+    }
+
+    if (isDel) {
+      const coordsVal = document.getElementById('ds-delivery-coords')?.value || '';
+      const parsed = parseCoordinatesString(coordsVal);
+      const feeVal = parseFloat(String(feeInp?.value || '0').replace(',', '.')) || 0;
+      setTimeout(() => {
+        renderYummyMap('modal', 'ds-yummy-map', parsed, {
+          interactive: true,
+          label: document.getElementById('ds-delivery-address')?.value || 'Destino Delivery',
+          feeUsd: feeVal,
+          onPick: (picked) => applyDirectSaleGpsCoords(picked, 'Pin fijado en el mapa', true)
+        });
+      }, 60);
+    }
+
+    updateDirectSaleSummary();
+  }
+
+  function applyDirectSaleGpsCoords(coords, label = 'Ubicación detectada', updateFee = true) {
+    if (!coords) return;
+    const km = calculateDistanceKm(STORE_LOCATION.lat, STORE_LOCATION.lng, coords.lat, coords.lng);
+    const suggestedFee = getDeliveryFeeByKm(km);
+    const rate = getActiveStoreRate();
+    const coordsInp = document.getElementById('ds-delivery-coords');
+    const kmInp = document.getElementById('ds-delivery-km');
+    const feeInp = document.getElementById('ds-delivery-fee-usd');
+    const badgeTxt = document.getElementById('ds-gps-badge-text');
+
+    if (coordsInp) coordsInp.value = `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`;
+    if (kmInp) kmInp.value = String(km);
+    if (updateFee && feeInp) {
+      feeInp.value = suggestedFee.toFixed(2);
+    }
+    const activeFee = parseFloat(String(feeInp?.value || suggestedFee).replace(',', '.')) || suggestedFee;
+    if (badgeTxt) {
+      badgeTxt.innerHTML = `🛵 <strong>${km} km</strong> (${escapeHtmlAdmin(label)}) · Tarifa sugerida: <strong>$${suggestedFee.toFixed(2)}</strong> (${formatBsVE(suggestedFee * rate)})`;
+    }
+
+    renderYummyMap('modal', 'ds-yummy-map', coords, {
+      interactive: true,
+      label: document.getElementById('ds-delivery-address')?.value || label,
+      feeUsd: activeFee,
+      onPick: (picked) => applyDirectSaleGpsCoords(picked, 'Pin ajustado en el mapa', true)
+    });
+
+    updateDirectSaleSummary();
+  }
+
+  async function calculateDirectSaleGpsFromInput(autoFillFee = true) {
+    const coordsInp = document.getElementById('ds-delivery-coords');
+    const badgeTxt = document.getElementById('ds-gps-badge-text');
+    const raw = (coordsInp?.value || '').trim();
+    if (!raw) {
+      showToast('Pega un enlace de Google Maps o coordenadas (Lat, Lng), o toca en el mapa.', 'info');
+      return;
+    }
+
+    const direct = parseCoordinatesString(raw);
+    if (direct) {
+      applyDirectSaleGpsCoords(direct, 'Coordenadas GPS', autoFillFee);
+      showToast('📍 Ruta y distancia calculadas con éxito.', 'success');
+      return;
+    }
+
+    if (isShortGoogleMapsUrl(raw)) {
+      if (badgeTxt) badgeTxt.innerHTML = '🛰️ <em>Resolviendo enlace corto de Google Maps...</em>';
+      const resolved = await resolveShortGoogleMapsUrlAdmin(raw);
+      if (resolved) {
+        applyDirectSaleGpsCoords(resolved, 'Google Maps', autoFillFee);
+        showToast('📍 Enlace de Google Maps resuelto y ruta trazada.', 'success');
+      } else {
+        if (badgeTxt) badgeTxt.innerHTML = '⚠️ No se pudo expandir el link corto. Toca el destino en el mapa o elige la zona arriba.';
+        showToast('No se pudo leer el enlace corto; marca el destino en el mapa o elige la zona.', 'info');
+      }
+      return;
+    }
+
+    if (badgeTxt) badgeTxt.innerHTML = '💡 Formato no reconocido. Pega un link de Google Maps, coordenadas (10.64, -71.61) o toca el mapa.';
+  }
+
   function updateDirectSaleSummary() {
     const rate = getActiveStoreRate();
-    const totalUSD = currentSaleItems.reduce((s, it) => s + (it.precio * it.qty), 0);
+    const isDel = (document.getElementById('ds-delivery-mode')?.value || 'pickup') === 'delivery-maracaibo';
+    const subtotalUSD = currentSaleItems.reduce((s, it) => s + (Number(it.precio || 0) * Number(it.qty || 1)), 0);
+    const discountUSD = Math.max(0, parseFloat(String(document.getElementById('ds-discount-usd')?.value || '0').replace(',', '.')) || 0);
+    const deliveryUSD = isDel
+      ? Math.max(0, parseFloat(String(document.getElementById('ds-delivery-fee-usd')?.value || '0').replace(',', '.')) || 0)
+      : 0;
+    const kmVal = parseFloat(String(document.getElementById('ds-delivery-km')?.value || '0')) || 0;
+
+    const merchNetUSD = Math.max(0, subtotalUSD - discountUSD);
+    const totalUSD = merchNetUSD + deliveryUSD;
+    const subtotalBs = subtotalUSD * rate;
+    const discountBs = discountUSD * rate;
+    const deliveryBs = deliveryUSD * rate;
     const totalBs = totalUSD * rate;
-    const totalUnits = currentSaleItems.reduce((s, it) => s + it.qty, 0);
-    const totalCost = currentSaleItems.reduce((s, it) => s + ((it.costo || 0) * it.qty), 0);
-    const profit = computeRealProfitFromBcvTotal(totalUSD, totalCost);
+
+    const totalUnits = currentSaleItems.reduce((s, it) => s + Number(it.qty || 1), 0);
+    const totalCost = currentSaleItems.reduce((s, it) => s + (Number(it.costo || 0) * Number(it.qty || 1)), 0);
+    // Ganancia de mercancía (no se infla con el flete de delivery)
+    const profit = merchNetUSD - totalCost;
+
+    const delBsHint = document.getElementById('ds-delivery-fee-bs');
+    if (delBsHint) delBsHint.textContent = formatBsVE(deliveryBs);
+
+    const elSub = document.getElementById('ds-summary-subtotal');
+    if (elSub) elSub.textContent = `${formatBsVE(subtotalBs)} (Ref. $${subtotalUSD.toFixed(2)})`;
+
+    const discRow = document.getElementById('ds-summary-discount-row');
+    const elDisc = document.getElementById('ds-summary-discount');
+    if (discRow) discRow.style.display = discountUSD > 0 ? 'flex' : 'none';
+    if (elDisc) elDisc.textContent = `-${formatBsVE(discountBs)} (-$${discountUSD.toFixed(2)})`;
+
+    const delRow = document.getElementById('ds-summary-delivery-row');
+    const delLbl = document.getElementById('ds-summary-delivery-label');
+    const elDel = document.getElementById('ds-summary-delivery');
+    if (delRow) delRow.style.display = (isDel || deliveryUSD > 0) ? 'flex' : 'none';
+    if (delLbl) delLbl.textContent = `🛵 Delivery Maracaibo${kmVal > 0 ? ` (${kmVal} km)` : ''}:`;
+    if (elDel) elDel.textContent = `${formatBsVE(deliveryBs)} (Ref. $${deliveryUSD.toFixed(2)})`;
 
     const elBs = document.getElementById('ds-summary-bs');
     if (elBs) elBs.textContent = formatBsVE(totalBs);
@@ -2794,16 +3677,25 @@
 
     const rate = getActiveStoreRate();
     box.innerHTML = currentSaleItems.map((it, idx) => {
-      const sub = it.precio * it.qty;
-      const unitBs = it.precio * rate;
+      const qty = Math.max(1, Number(it.qty || 1));
+      const price = Math.max(0, Number(it.precio || 0));
+      const sub = price * qty;
       const subBs = sub * rate;
       const tonoTxt = it.tono ? ` · Tono: ${escapeHtmlAdmin(it.tono)}` : '';
-      const stockTag = it.id ? 'Descuenta inventario' : 'Artículo manual';
+      const stockTag = it.id ? 'Descuenta stock' : 'Artículo manual';
       return `
         <div class="ds-item-row">
-          <div class="ds-item-info">
-            <div class="ds-item-title">${it.qty}x ${escapeHtmlAdmin(it.nombre)}${tonoTxt}</div>
-            <div class="ds-item-sub">${formatBsVE(unitBs)} c/u (Ref. $${it.precio.toFixed(2)}) · ${stockTag}</div>
+          <div class="ds-item-info" style="min-width:0; flex:1;">
+            <div class="ds-item-title">${escapeHtmlAdmin(it.nombre)}${tonoTxt}</div>
+            <div class="ds-item-sub">${stockTag}</div>
+            <div class="ds-item-edit-controls">
+              <label>Cant:
+                <input type="number" class="ds-inline-input qty-inp" data-ds-edit-qty="${idx}" min="1" step="1" value="${qty}">
+              </label>
+              <label>P. Unit ($):
+                <input type="number" class="ds-inline-input" data-ds-edit-price="${idx}" min="0" step="0.01" value="${price.toFixed(2)}">
+              </label>
+            </div>
           </div>
           <div class="ds-item-right">
             <div class="ds-item-total">${formatBsVE(subBs)}<div style="font-size:0.72rem; font-weight:600; color:var(--text-secondary);">Ref. $${sub.toFixed(2)}</div></div>
@@ -2812,6 +3704,30 @@
         </div>
       `;
     }).join('');
+
+    box.querySelectorAll('[data-ds-edit-qty]').forEach(inp => {
+      inp.addEventListener('change', () => {
+        const idx = Number(inp.dataset.dsEditQty);
+        const nextQty = Math.max(1, parseInt(inp.value || '1', 10) || 1);
+        if (currentSaleItems[idx]) {
+          currentSaleItems[idx].qty = nextQty;
+          currentSaleItems[idx].quantity = nextQty;
+          renderDirectSaleItems();
+        }
+      });
+    });
+
+    box.querySelectorAll('[data-ds-edit-price]').forEach(inp => {
+      inp.addEventListener('change', () => {
+        const idx = Number(inp.dataset.dsEditPrice);
+        const nextPrice = Math.max(0, parseFloat(String(inp.value || '0').replace(',', '.')) || 0);
+        if (currentSaleItems[idx]) {
+          currentSaleItems[idx].precio = nextPrice;
+          currentSaleItems[idx].precioUSD = nextPrice;
+          renderDirectSaleItems();
+        }
+      });
+    });
 
     box.querySelectorAll('[data-ds-remove]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -2823,27 +3739,126 @@
     updateDirectSaleSummary();
   }
 
-  function openDirectSaleModal() {
+  function openDirectSaleModal(orderToEdit = null, presetDeliveryMode = 'pickup') {
     const modal = document.getElementById('modal-direct-sale');
     const form = document.getElementById('form-direct-sale');
     if (!modal || !form) return;
 
+    // Proteger contra llamadas directas desde addEventListener('click', openDirectSaleModal)
+    const editingOrder = (orderToEdit && typeof orderToEdit === 'object' && orderToEdit.id && !(orderToEdit instanceof Event))
+      ? orderToEdit
+      : null;
+
+    dsOriginalOrderSnapshot = editingOrder ? JSON.parse(JSON.stringify(editingOrder)) : null;
     currentSaleItems = [];
     form.reset();
 
-    const dateInput = document.getElementById('ds-date');
-    if (dateInput) dateInput.value = getLocalDateISO();
+    const editIdEl = document.getElementById('ds-edit-order-id');
+    const titleEl = document.getElementById('ds-modal-title');
+    const submitBtn = document.getElementById('btn-submit-direct-sale');
+    const noteEl = document.getElementById('ds-auto-sync-note');
     const filterInput = document.getElementById('ds-prod-filter');
-    if (filterInput) filterInput.value = '';
     const customBox = document.getElementById('ds-custom-item-box');
+    const badgeTxt = document.getElementById('ds-gps-badge-text');
+
+    if (filterInput) filterInput.value = '';
     if (customBox) customBox.style.display = 'none';
 
     populateDirectSaleClients();
     populateDirectSaleProducts('');
-    renderDirectSaleItems();
+
+    if (editingOrder) {
+      if (editIdEl) editIdEl.value = editingOrder.id;
+      if (titleEl) titleEl.textContent = `✏️ Editar Factura / Pedido #${editingOrder.id}`;
+      if (submitBtn) submitBtn.textContent = '💾 Guardar Cambios en Factura';
+      if (noteEl) noteEl.textContent = '✏️ Al guardar cambios: se ajusta el stock por diferencia, se actualiza la factura en Google Sheets y se recalcula tu Caja sin duplicar registros.';
+
+      const fechaIso = parseLocalDate(editingOrder.fecha) ? getLocalDateISO(parseLocalDate(editingOrder.fecha)) : getLocalDateISO();
+      const dateInput = document.getElementById('ds-date');
+      if (dateInput) dateInput.value = fechaIso;
+      if (document.getElementById('ds-client-name')) document.getElementById('ds-client-name').value = editingOrder.cliente || '';
+      if (document.getElementById('ds-client-phone')) document.getElementById('ds-client-phone').value = cleanSheetText(editingOrder.telefono || '');
+      if (document.getElementById('ds-client-salon')) document.getElementById('ds-client-salon').value = editingOrder.salon || '';
+
+      const chSel = document.getElementById('ds-channel');
+      if (chSel) {
+        const chVal = editingOrder.canalVenta || (editingOrder.origen === 'directa' ? 'WhatsApp' : 'Tienda Web');
+        const hasOpt = Array.from(chSel.options).some(o => o.value === chVal);
+        chSel.value = hasOpt ? chVal : 'Otro';
+      }
+
+      const paySel = document.getElementById('ds-payment-method');
+      if (paySel) paySel.value = normalizePaymentAccount(editingOrder.metodoPago || 'Pago Móvil');
+      if (document.getElementById('ds-payment-ref')) document.getElementById('ds-payment-ref').value = editingOrder.referenciaPago || '';
+      if (document.getElementById('ds-discount-usd')) document.getElementById('ds-discount-usd').value = Number(editingOrder.descuentoUSD || 0).toFixed(2);
+      const stSel = document.getElementById('ds-order-status');
+      if (stSel) stSel.value = editingOrder.estado || 'Confirmado';
+
+      const cleanNote = String(editingOrder.notas || '').replace(/^\[VENTA DIRECTA[^\]]*\]\s*/i, '').trim();
+      if (document.getElementById('ds-notes')) document.getElementById('ds-notes').value = cleanNote;
+
+      // Cargar ítems
+      currentSaleItems = (editingOrder.items || []).map(it => {
+        let matchedProd = it.id ? (state.products || []).find(p => p.id === it.id) : null;
+        if (!matchedProd && it.nombre) {
+          matchedProd = (state.products || []).find(p => p.nombre && it.nombre.toLowerCase().includes(p.nombre.toLowerCase()));
+        }
+        const unitPrice = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
+        const qty = Math.max(1, Number(it.qty || it.quantity || 1));
+        return {
+          id: it.id || (matchedProd ? matchedProd.id : null),
+          sku: it.sku || (matchedProd ? matchedProd.sku : 'MANUAL'),
+          nombre: it.nombre || 'Producto',
+          tono: it.tono || '',
+          precio: unitPrice,
+          precioUSD: unitPrice,
+          costo: Number(it.costo !== undefined ? it.costo : (matchedProd ? matchedProd.costoUSD : 0)),
+          qty,
+          quantity: qty
+        };
+      });
+
+      // Cargar modalidad Delivery / Pickup
+      const hasDel = isOrderDelivery(editingOrder);
+      const delFee = getOrderDeliveryUSD(editingOrder);
+      const kmVal = Number(editingOrder.deliveryKm || editingOrder.deliveryDistanceKm || 0) || '';
+      if (document.getElementById('ds-delivery-address')) document.getElementById('ds-delivery-address').value = editingOrder.direccion || '';
+      if (document.getElementById('ds-delivery-coords')) document.getElementById('ds-delivery-coords').value = editingOrder.deliveryCoords || '';
+      if (document.getElementById('ds-delivery-km')) document.getElementById('ds-delivery-km').value = kmVal ? String(kmVal) : '';
+      if (document.getElementById('ds-delivery-fee-usd')) document.getElementById('ds-delivery-fee-usd').value = delFee.toFixed(2);
+      if (badgeTxt) {
+        badgeTxt.innerHTML = kmVal
+          ? `🛵 <strong>${kmVal} km</strong> · Delivery actual: <strong>$${delFee.toFixed(2)}</strong> (${formatBsVE(delFee * getActiveStoreRate())})`
+          : '📍 Toca el mapa, selecciona una zona o pega el link de WhatsApp para calcular la ruta.';
+      }
+
+      renderDirectSaleItems();
+      modal.style.display = 'flex';
+      setDirectSaleDeliveryMode(hasDel ? 'delivery-maracaibo' : 'pickup', { preserveFee: true, preserveStatus: true });
+    } else {
+      if (editIdEl) editIdEl.value = '';
+      if (titleEl) titleEl.textContent = '🧾 Registrar Venta / Pedido Manual';
+      if (submitBtn) submitBtn.textContent = '✅ Confirmar y Guardar Venta';
+      if (noteEl) noteEl.textContent = '✅ Al guardar: descuenta el stock del inventario, cuadra el monto exacto en tu Caja/Libro Diario, guarda ruta/delivery y respalda en Google Sheets.';
+
+      const dateInput = document.getElementById('ds-date');
+      if (dateInput) dateInput.value = getLocalDateISO();
+      if (document.getElementById('ds-delivery-address')) document.getElementById('ds-delivery-address').value = '';
+      if (document.getElementById('ds-delivery-coords')) document.getElementById('ds-delivery-coords').value = '';
+      if (document.getElementById('ds-delivery-km')) document.getElementById('ds-delivery-km').value = '';
+      if (document.getElementById('ds-delivery-fee-usd')) document.getElementById('ds-delivery-fee-usd').value = '0.00';
+      if (document.getElementById('ds-discount-usd')) document.getElementById('ds-discount-usd').value = '0';
+      if (badgeTxt) badgeTxt.innerHTML = '📍 Toca el mapa, selecciona una zona o pega el link de WhatsApp para calcular la ruta.';
+
+      renderDirectSaleItems();
+      modal.style.display = 'flex';
+      const initialMode = (typeof presetDeliveryMode === 'string' && presetDeliveryMode === 'delivery-maracaibo')
+        ? 'delivery-maracaibo'
+        : 'pickup';
+      setDirectSaleDeliveryMode(initialMode);
+    }
 
     updateProductBcvLivePreview();
-    modal.style.display = 'flex';
   }
 
   function handleAddDirectSaleCatalogItem() {
@@ -2865,20 +3880,28 @@
     const unitPrice = !isNaN(customPrice) && customPrice >= 0 ? customPrice : Number(prod.precioUSD || 0);
     const tono = (toneWrap && toneWrap.style.display !== 'none' && toneSel && toneSel.value) ? toneSel.value : '';
 
-    // Validar stock disponible considerando lo ya agregado al carrito de esta venta
+    // En modo edición, sumar al stock disponible las unidades que ya pertenecían a esta factura
+    let prevHeldQty = 0;
+    if (dsOriginalOrderSnapshot && !isSaleVoided(dsOriginalOrderSnapshot)) {
+      prevHeldQty = (dsOriginalOrderSnapshot.items || [])
+        .filter(i => i.id === prod.id)
+        .reduce((s, i) => s + Number(i.qty || i.quantity || 1), 0);
+    }
+
     const alreadyInCart = currentSaleItems
       .filter(i => i.id === prod.id)
-      .reduce((s, i) => s + i.qty, 0);
-    const available = Number(prod.stockActual || 0);
+      .reduce((s, i) => s + Number(i.qty || 1), 0);
+    const availablePool = Number(prod.stockActual || 0) + prevHeldQty;
 
-    if (available < alreadyInCart + qty) {
-      showToast(`Stock insuficiente para "${prod.nombre}". Disponible: ${available} (en esta venta ya tienes ${alreadyInCart}).`, 'error');
+    if (availablePool < alreadyInCart + qty) {
+      showToast(`Stock insuficiente para "${prod.nombre}". Disponible: ${availablePool} (en esta factura ya tienes ${alreadyInCart}).`, 'error');
       return;
     }
 
-    const existing = currentSaleItems.find(i => i.id === prod.id && (i.tono || '') === tono && i.precio === unitPrice);
+    const existing = currentSaleItems.find(i => i.id === prod.id && (i.tono || '') === tono && Math.abs(i.precio - unitPrice) < 0.005);
     if (existing) {
       existing.qty += qty;
+      existing.quantity = existing.qty;
     } else {
       currentSaleItems.push({
         id: prod.id,
@@ -2930,6 +3953,10 @@
 
   function handleSaveDirectSale(e) {
     e.preventDefault();
+    const editingId = (document.getElementById('ds-edit-order-id')?.value || '').trim();
+    const isEditing = !!editingId;
+    const existingOrder = isEditing ? (state.orders || []).find(o => o.id === editingId) : null;
+
     const clientName = (document.getElementById('ds-client-name')?.value || '').trim();
     const clientPhone = (document.getElementById('ds-client-phone')?.value || '').trim();
     const clientSalon = (document.getElementById('ds-client-salon')?.value || '').trim();
@@ -2938,7 +3965,20 @@
     const saleDate = document.getElementById('ds-date')?.value || getLocalDateISO();
     const payMethod = normalizePaymentAccount(document.getElementById('ds-payment-method')?.value || 'Pago Móvil');
     const payRef = (document.getElementById('ds-payment-ref')?.value || '').trim();
+    const orderStatus = document.getElementById('ds-order-status')?.value || 'Entregado';
+    const discountUSD = Math.max(0, parseFloat(String(document.getElementById('ds-discount-usd')?.value || '0').replace(',', '.')) || 0);
     const notes = (document.getElementById('ds-notes')?.value || '').trim();
+
+    const deliveryMode = document.getElementById('ds-delivery-mode')?.value || 'pickup';
+    const isDelivery = deliveryMode === 'delivery-maracaibo';
+    const deliveryAddress = isDelivery
+      ? ((document.getElementById('ds-delivery-address')?.value || '').trim() || clientSalon || 'Maracaibo')
+      : (clientSalon || 'Retiro en Tienda (Pickup)');
+    const deliveryCoords = isDelivery ? (document.getElementById('ds-delivery-coords')?.value || '').trim() : '';
+    const deliveryKmVal = isDelivery ? (parseFloat(String(document.getElementById('ds-delivery-km')?.value || '0')) || null) : null;
+    const deliveryUSD = isDelivery
+      ? Math.max(0, parseFloat(String(document.getElementById('ds-delivery-fee-usd')?.value || '0').replace(',', '.')) || 0)
+      : 0;
 
     if (!clientName) {
       showToast('Escribe el nombre de la clienta.', 'error');
@@ -2949,41 +3989,61 @@
       return;
     }
 
-    // Revalidar stock justo antes de guardar
-    const qtyByProd = {};
-    for (const it of currentSaleItems) {
-      if (it.id) qtyByProd[it.id] = (qtyByProd[it.id] || 0) + it.qty;
+    // Calcular delta exacto de stock (compatible con crear, editar, anular o reactivar)
+    const nowVoided = String(orderStatus).toLowerCase() === 'cancelado' || String(orderStatus).toLowerCase() === 'anulada';
+    const oldQtyByProd = {};
+    if (isEditing && dsOriginalOrderSnapshot && !isSaleVoided(dsOriginalOrderSnapshot)) {
+      (dsOriginalOrderSnapshot.items || []).forEach(it => {
+        if (it.id) oldQtyByProd[it.id] = (oldQtyByProd[it.id] || 0) + Number(it.qty || it.quantity || 1);
+      });
     }
-    for (const [pid, needQty] of Object.entries(qtyByProd)) {
-      const prod = (state.products || []).find(p => p.id === pid);
-      if (prod && Number(prod.stockActual || 0) < needQty) {
-        showToast(`Stock insuficiente para "${prod.nombre}". Disponible: ${prod.stockActual}`, 'error');
-        return;
+    const newQtyByProd = {};
+    if (!nowVoided) {
+      currentSaleItems.forEach(it => {
+        if (it.id) newQtyByProd[it.id] = (newQtyByProd[it.id] || 0) + Number(it.qty || 1);
+      });
+    }
+    const allProdIds = new Set([...Object.keys(oldQtyByProd), ...Object.keys(newQtyByProd)]);
+    for (const pid of allProdIds) {
+      const delta = (newQtyByProd[pid] || 0) - (oldQtyByProd[pid] || 0);
+      if (delta > 0) {
+        const prod = (state.products || []).find(p => p.id === pid);
+        if (prod && Number(prod.stockActual || 0) < delta) {
+          showToast(`Stock insuficiente para "${prod.nombre}". Faltan ${delta - prod.stockActual} unidades (disponible: ${prod.stockActual}).`, 'error');
+          return;
+        }
+      }
+    }
+
+    // 1. Aplicar delta real de stock en inventario
+    const stockUpdates = [];
+    for (const pid of allProdIds) {
+      const delta = (newQtyByProd[pid] || 0) - (oldQtyByProd[pid] || 0);
+      if (delta !== 0) {
+        const prod = (state.products || []).find(p => p.id === pid);
+        if (prod) {
+          prod.stockActual = Math.max(0, Number(prod.stockActual || 0) - delta);
+          stockUpdates.push({ productId: prod.id, newStock: prod.stockActual });
+        }
       }
     }
 
     const rate = getActiveStoreRate();
-    const totalUSD = currentSaleItems.reduce((s, it) => s + (it.precio * it.qty), 0);
+    const subtotalUSD = currentSaleItems.reduce((s, it) => s + (Number(it.precio || 0) * Number(it.qty || 1)), 0);
+    const merchNetUSD = Math.max(0, subtotalUSD - discountUSD);
+    const totalUSD = merchNetUSD + deliveryUSD;
     const totalBs = totalUSD * rate;
-    const costoTotalUSD = currentSaleItems.reduce((s, it) => s + ((it.costo || 0) * it.qty), 0);
-    const gananciaEstUSD = totalUSD - costoTotalUSD;
-    const nowTime = new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
+    const costoTotalUSD = currentSaleItems.reduce((s, it) => s + (Number(it.costo || 0) * Number(it.qty || 1)), 0);
+    const gananciaEstUSD = merchNetUSD - costoTotalUSD;
+    const nowTime = existingOrder && existingOrder.hora
+      ? existingOrder.hora
+      : new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' });
     const dateDigits = saleDate.replace(/-/g, '');
-    const saleId = `VTA-${dateDigits}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const saleId = isEditing ? editingId : `VTA-${dateDigits}-${Math.floor(1000 + Math.random() * 9000)}`;
     const activeUserId = sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'iyasely';
     const activeUserName = (ADMIN_USERS[activeUserId] && ADMIN_USERS[activeUserId].name) || 'Administración';
 
-    // 1. Descontar stock de inventario
-    const stockUpdates = [];
-    for (const [pid, qtySold] of Object.entries(qtyByProd)) {
-      const prod = (state.products || []).find(p => p.id === pid);
-      if (prod) {
-        prod.stockActual = Math.max(0, Number(prod.stockActual || 0) - qtySold);
-        stockUpdates.push({ productId: prod.id, newStock: prod.stockActual });
-      }
-    }
-
-    // 2. Guardar o actualizar clienta en CRM
+    // 2. Guardar o actualizar clienta en CRM (en creación o si corrigió teléfono)
     let savedClientObj = null;
     const cleanPhone = clientPhone.replace(/\D/g, '');
     let existingClient = null;
@@ -2998,18 +4058,26 @@
     }
 
     if (existingClient) {
-      existingClient.totalPedidos = Number(existingClient.totalPedidos || 0) + 1;
-      existingClient.totalCompradoUSD = Number(existingClient.totalCompradoUSD || 0) + totalUSD;
-      if (clientPhone && !existingClient.telefono) existingClient.telefono = clientPhone;
+      if (!isEditing) {
+        existingClient.totalPedidos = Number(existingClient.totalPedidos || 0) + 1;
+        existingClient.totalCompradoUSD = Number(existingClient.totalCompradoUSD || 0) + totalUSD;
+      } else if (dsOriginalOrderSnapshot) {
+        const diffUsd = totalUSD - Number(dsOriginalOrderSnapshot.totalUSD || 0);
+        existingClient.totalCompradoUSD = Math.max(0, Number(existingClient.totalCompradoUSD || 0) + diffUsd);
+      }
+      if (clientPhone && (!existingClient.telefono || isSheetFormulaError(existingClient.telefono))) {
+        existingClient.telefono = clientPhone;
+        existingClient.telefonoError = false;
+      }
       if (clientSalon && !existingClient.salonNegocio) existingClient.salonNegocio = clientSalon;
       savedClientObj = existingClient;
-    } else if (clientPhone || clientSalon) {
+    } else if (!isEditing && (clientPhone || clientSalon)) {
       savedClientObj = {
         id: generateUniqueRecordId('CLI', state.clients, 3),
         nombre: clientName,
         telefono: clientPhone,
         salonNegocio: clientSalon || 'Clienta Directa',
-        zonaMaracaibo: 'Maracaibo',
+        zonaMaracaibo: isDelivery ? deliveryAddress : 'Maracaibo',
         nivelFidelidad: 'Manicurista',
         totalPedidos: 1,
         totalCompradoUSD: totalUSD,
@@ -3018,92 +4086,107 @@
       state.clients.push(savedClientObj);
     }
 
-    // 3. Registrar Venta Efectiva
+    // 3. Construir o actualizar registro de Venta / Pedido
     const normalizedItems = currentSaleItems.map(it => ({
       id: it.id,
       sku: it.sku || '',
       nombre: it.nombre,
       tono: it.tono || '',
-      precio: it.precio,
-      precioUSD: it.precio,
-      costo: it.costo || 0,
-      qty: it.qty,
-      quantity: it.qty,
-      total: it.precio * it.qty
+      precio: Number(it.precio || 0),
+      precioUSD: Number(it.precio || 0),
+      costo: Number(it.costo || 0),
+      qty: Number(it.qty || 1),
+      quantity: Number(it.qty || 1),
+      total: Number(it.precio || 0) * Number(it.qty || 1)
     }));
 
-    const saleRecord = {
+    const origType = existingOrder ? existingOrder.origen : (channel === 'Tienda Web' ? 'web' : 'directa');
+    const modalidadLabel = isDelivery
+      ? `Delivery en Maracaibo | Canal: ${channel}`
+      : `Pickup / Retiro | Canal: ${channel}`;
+    const tipoEntregaLabel = isDelivery
+      ? `Delivery (${channel})`
+      : `Pickup / Retiro (${channel})`;
+    const navUrl = isDelivery ? buildGoogleMapsDirUrl({ deliveryCoords, direccion: deliveryAddress }) : null;
+
+    const updatedRecord = Object.assign({}, existingOrder || {}, {
       id: saleId,
       fecha: saleDate,
       hora: nowTime,
       cliente: clientName,
       telefono: clientPhone,
+      telefonoError: false,
       salon: clientSalon,
-      tipoEntrega: `Venta Directa (${channel})`,
-      modalidadEntrega: `Venta Directa | Canal: ${channel}`,
-      direccion: clientSalon || 'Venta Directa Tiendas Yolo',
+      tipoEntrega: tipoEntregaLabel,
+      modalidadEntrega: modalidadLabel,
+      direccion: deliveryAddress,
+      deliveryCoords: deliveryCoords,
+      deliveryKm: deliveryKmVal,
+      deliveryDistanceKm: deliveryKmVal,
+      deliveryNavUrl: navUrl,
       metodoPago: payMethod,
       referenciaPago: payRef,
       referencia: payRef,
-      subtotalUSD: totalUSD,
-      descuentoUSD: 0,
-      costoDeliveryUSD: 0,
-      deliveryUSD: 0,
+      subtotalUSD,
+      descuentoUSD: discountUSD,
+      costoDeliveryUSD: deliveryUSD,
+      deliveryUSD,
       totalUSD,
       totalBs,
       costoTotalUSD,
       gananciaEstUSD,
-      estado: 'Entregado',
-      origen: 'directa',
+      estado: orderStatus,
+      anulada: nowVoided,
+      origen: origType,
       canalVenta: channel,
-      registradoPor: activeUserName,
-      notas: `[VENTA DIRECTA | Canal: ${channel}]${notes ? ' ' + notes : ''}`,
+      registradoPor: (existingOrder && existingOrder.registradoPor) || activeUserName,
+      notas: origType === 'directa'
+        ? `[VENTA DIRECTA | Canal: ${channel}]${notes ? ' ' + notes : ''}`
+        : notes,
       items: normalizedItems
-    };
-    state.orders.unshift(saleRecord);
+    });
 
-    // 4. Registrar Ingreso en Libro Diario / Caja (Finanzas)
-    const itemsShort = normalizedItems.map(i => `${i.qty}x ${i.nombre}${i.tono ? ' (' + i.tono + ')' : ''}`).join(', ');
-    const finId = generateUniqueRecordId('TY-FIN', state.finances, 4);
-    const finEntry = {
-      id: finId,
-      fecha: saleDate,
-      tipo: 'Ingreso',
-      categoria: 'Venta Insumos',
-      descripcion: `Venta Directa #${saleId} (${channel}): ${itemsShort}`,
-      cuentaMetodo: payMethod,
-      cuenta: payMethod,
-      montoUSD: totalUSD,
-      montoBs: totalBs,
-      tasaBCV: rate,
-      idReferencia: payRef || saleId,
-      referencia: payRef || saleId,
-      saleId: saleId,
-      clienteId: savedClientObj ? savedClientObj.id : null,
-      clienteNombre: clientName,
-      cliente: clientName,
-      clienteTelefono: clientPhone,
-      notas: notes || `Venta directa vía ${channel}`
-    };
-    state.finances.unshift(finEntry);
+    if (isEditing && existingOrder) {
+      const idx = state.orders.findIndex(o => o.id === editingId);
+      if (idx >= 0) state.orders[idx] = updatedRecord;
+      else state.orders.unshift(updatedRecord);
+    } else {
+      state.orders.unshift(updatedRecord);
+    }
 
+    // 4. Sincronizar Ingreso exacto (Productos - Desc + Delivery) en Caja / Finanzas / Reporte Z
+    syncOrderFinanceEntry(updatedRecord, true);
+
+    dsOriginalOrderSnapshot = null;
     saveState();
     renderAllAdminModules();
 
     document.getElementById('modal-direct-sale').style.display = 'none';
-    showToast(`Venta #${saleId} guardada · Stock descontado e ingreso cargado en ${payMethod}.`, 'success');
+    const delToast = deliveryUSD > 0 ? ` (incl. Delivery $${deliveryUSD.toFixed(2)})` : '';
+    showToast(
+      isEditing
+        ? `✏️ Factura #${saleId} actualizada · ${formatBsVE(totalBs)} (Ref. $${totalUSD.toFixed(2)})${delToast} · Caja y stock al día.`
+        : `✅ Venta #${saleId} guardada · ${formatBsVE(totalBs)}${delToast} en ${payMethod}.`,
+      'success'
+    );
 
-    // 5. Sincronizar todo con Google Sheets en la nube en silencio (sin saturar notificaciones)
+    // 5. Sincronizar con Google Sheets (update_order para edición, save_order para nuevo)
     if (state.config.sheetsApiUrl) {
+      const orderAction = isEditing ? 'update_order' : 'save_order';
+      const orderJob = syncWithSheets(orderAction, updatedRecord, true).then(res => {
+        if (isEditing && res && !res.success && String(res.error || '').includes('desconocida')) {
+          showToast('⚠️ Cambios guardados localmente. Actualiza Code.gs a v2.5 en Apps Script para sincronizar ediciones en la nube.', 'info');
+        }
+        return res;
+      });
       const jobs = [
-        syncWithSheets('save_order', saleRecord, true),
-        syncWithSheets('save_finance_movement', finEntry, true),
+        orderJob,
         ...stockUpdates.map(u => syncWithSheets('update_stock', u, true))
       ];
       if (savedClientObj) jobs.push(syncWithSheets('save_client', savedClientObj, true));
       Promise.all(jobs).then(results => {
         if (results.every(r => r && r.success)) {
-          showToast(`☁️ Venta #${saleId} respaldada en Google Sheets.`, 'success');
+          showToast(`☁️ ${isEditing ? 'Cambios de #' : 'Venta #'}${saleId} sincronizados en Google Sheets.`, 'success');
         }
       }).catch(() => {});
     }
@@ -4228,6 +5311,76 @@
     const formDirectSale = document.getElementById('form-direct-sale');
     if (formDirectSale) formDirectSale.addEventListener('submit', handleSaveDirectSale);
 
+    // Botón rápido "➕ Nuevo Pedido Manual / WhatsApp" desde la pestaña Pedidos (abre directo en Delivery)
+    const btnOrdersNewManual = document.getElementById('btn-orders-new-manual');
+    if (btnOrdersNewManual) {
+      btnOrdersNewManual.addEventListener('click', () => openDirectSaleModal(null, 'delivery-maracaibo'));
+    }
+
+    // Controles de Delivery GPS + Mapa Estilo Yummy + Descuento dentro del modal de Venta / Pedido
+    const btnDsPickup = document.getElementById('btn-ds-mode-pickup');
+    const btnDsDelivery = document.getElementById('btn-ds-mode-delivery');
+    if (btnDsPickup) btnDsPickup.addEventListener('click', () => setDirectSaleDeliveryMode('pickup'));
+    if (btnDsDelivery) btnDsDelivery.addEventListener('click', () => setDirectSaleDeliveryMode('delivery-maracaibo'));
+
+    const dsZoneSel = document.getElementById('ds-delivery-zone');
+    if (dsZoneSel) {
+      dsZoneSel.addEventListener('change', () => {
+        const opt = dsZoneSel.selectedOptions[0];
+        if (!opt || !opt.value) return;
+        const parts = opt.value.split(',');
+        const lat = parseFloat(parts[0]);
+        const lng = parseFloat(parts[1]);
+        const zoneName = opt.dataset.name || opt.textContent.trim();
+        const addrInp = document.getElementById('ds-delivery-address');
+        if (addrInp && !addrInp.value.trim()) addrInp.value = zoneName;
+        const coords = sanitizeMaracaiboCoords(lat, lng);
+        if (coords) applyDirectSaleGpsCoords(coords, zoneName, true);
+      });
+    }
+
+    const btnDsCalcGps = document.getElementById('btn-ds-calc-gps');
+    if (btnDsCalcGps) btnDsCalcGps.addEventListener('click', () => calculateDirectSaleGpsFromInput(true));
+
+    const dsCoordsInp = document.getElementById('ds-delivery-coords');
+    if (dsCoordsInp) {
+      dsCoordsInp.addEventListener('change', () => {
+        if (dsCoordsInp.value.trim()) calculateDirectSaleGpsFromInput(true);
+      });
+    }
+
+    const btnDsMyGps = document.getElementById('btn-ds-my-gps');
+    if (btnDsMyGps) {
+      btnDsMyGps.addEventListener('click', () => {
+        if (!navigator.geolocation) {
+          showToast('Tu navegador no soporta GPS directo. Usa el mapa o pega el enlace de Google Maps.', 'info');
+          return;
+        }
+        btnDsMyGps.disabled = true;
+        btnDsMyGps.textContent = '📡...';
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            btnDsMyGps.disabled = false;
+            btnDsMyGps.textContent = '🛰️ GPS';
+            const coords = sanitizeMaracaiboCoords(pos.coords.latitude, pos.coords.longitude);
+            if (coords) applyDirectSaleGpsCoords(coords, 'GPS actual', true);
+          },
+          () => {
+            btnDsMyGps.disabled = false;
+            btnDsMyGps.textContent = '🛰️ GPS';
+            showToast('No se pudo obtener GPS. Toca el mapa o pega el link de WhatsApp.', 'info');
+          },
+          { enableHighAccuracy: true, timeout: 8000 }
+        );
+      });
+    }
+
+    const dsDelFeeInp = document.getElementById('ds-delivery-fee-usd');
+    if (dsDelFeeInp) dsDelFeeInp.addEventListener('input', updateDirectSaleSummary);
+
+    const dsDiscountInp = document.getElementById('ds-discount-usd');
+    if (dsDiscountInp) dsDiscountInp.addEventListener('input', updateDirectSaleSummary);
+
     // Puente desde Modal Finanzas -> Registro de Ventas
     const btnFinBridge = document.getElementById('btn-fin-bridge-to-sale');
     if (btnFinBridge) {
@@ -5234,6 +6387,7 @@
         const rzBinance = document.getElementById('rz-binance-usd') ? document.getElementById('rz-binance-usd').textContent : '$0.00';
         const rzZelle = document.getElementById('rz-zelle-usd') ? document.getElementById('rz-zelle-usd').textContent : '$0.00';
         const rzSales = document.getElementById('rz-total-sales').textContent;
+        const rzDeliv = document.getElementById('rz-deliveries-summary') ? document.getElementById('rz-deliveries-summary').textContent : '0 · $0.00';
         const rzExp = document.getElementById('rz-total-expenses').textContent;
         const rzNet = document.getElementById('rz-net-balance').textContent;
 
@@ -5244,7 +6398,8 @@
           `📲 *Pago Móvil Bs:* ${rzPmBs} (${rzPmUsd})\n` +
           `🟡 *Binance Pay ($):* ${rzBinance}\n` +
           `🏦 *Zelle ($):* ${rzZelle}\n\n` +
-          `📈 *Total Ventas:* ${rzSales}\n` +
+          `📈 *Total Ventas Cobradas:* ${rzSales}\n` +
+          `🛵 *Deliveries Cobrados:* ${rzDeliv}\n` +
           `📤 *Total Gastos:* ${rzExp}\n` +
           `💰 *Saldo Neto:* ${rzNet}\n\n` +
           `_Cierre verificado conforme · Tiendas Yolo Maracaibo_ ✨`
