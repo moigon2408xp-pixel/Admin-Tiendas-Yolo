@@ -12,16 +12,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Administrador">
-  <link rel="icon" type="image/png" href="favicon.png?v=35">
-  <link rel="apple-touch-icon" href="icon-192.png?v=35">
-  <link rel="manifest" href="manifest-admin.webmanifest?v=35">
+  <link rel="icon" type="image/png" href="favicon.png?v=36">
+  <link rel="apple-touch-icon" href="icon-192.png?v=36">
+  <link rel="manifest" href="manifest-admin.webmanifest?v=36">
 
   <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com">
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=20261220_v35">
+  <link rel="stylesheet" href="styles.css?v=20261222_v36">
   <style>
     /* Estilos Luxury Backoffice Tiendas Yolo */
     :root {
@@ -609,10 +609,10 @@
         📤 Compartir / QR
       </button>
 
-      <!-- Tasa Oficial BCV en vivo (Click para actualizar) -->
-      <div class="bcv-admin-pill" id="topbar-bcv-pill" title="Tasa oficial BCV actualizada en tiempo real (Clic para refrescar)">
+      <!-- Tasa Activa de la Tienda (Click para configurar en Config & Nube) -->
+      <div class="bcv-admin-pill" id="topbar-bcv-pill" title="Tasa activa de la tienda (Bs./$). Clic para cambiarla en Config & Nube">
         <span class="bcv-pulse-dot"></span>
-        <span>BCV: <strong id="topbar-bcv-rate">Bs. 887.30</strong> / $</span>
+        <span>Tasa Tienda: <strong id="topbar-bcv-rate">Bs. 1.100,00</strong> / $</span>
       </div>
 
       <!-- Estado Google Sheets en vivo -->
@@ -720,30 +720,30 @@
         </button>
       </div>
 
-      <!-- BANDA DE TASAS DE REFERENCIA Y TASA FIJA DE TIENDA (SOLO BACKOFFICE) -->
+      <!-- BANDA DE TASA ACTIVA DE TIENDA + REFERENCIAS INFORMATIVAS (SOLO BACKOFFICE) -->
       <div class="rates-strip-card">
         <div class="rates-strip-items">
+          <div class="rate-ref-chip chip-fixed-active">
+            <span class="rate-chip-lbl" id="dash-active-rate-label">🏷️ Tasa de la Tienda (Activa)</span>
+            <strong id="dash-active-rate-val">Bs. 1.100,00</strong>
+            <span class="rate-chip-sub" id="dash-active-rate-spread">Activa en Tienda, POS y Cotizaciones</span>
+          </div>
           <div class="rate-ref-chip chip-bcv-usd">
-            <span class="rate-chip-lbl">💵 BCV Dólar</span>
+            <span class="rate-chip-lbl">💵 BCV Dólar (Solo ref.)</span>
             <strong id="dash-ref-bcv-usd">Bs. 947,40</strong>
           </div>
           <div class="rate-ref-chip chip-bcv-eur">
-            <span class="rate-chip-lbl">💶 BCV Euro</span>
+            <span class="rate-chip-lbl">💶 BCV Euro (Solo ref.)</span>
             <strong id="dash-ref-bcv-eur">Bs. 1.011,45</strong>
           </div>
           <div class="rate-ref-chip chip-binance">
-            <span class="rate-chip-lbl">🟡 Binance / P2P</span>
+            <span class="rate-chip-lbl">🟡 Binance / P2P (Solo ref.)</span>
             <strong id="dash-ref-binance">Bs. 1.061,26</strong>
-          </div>
-          <div class="rate-ref-chip chip-fixed-active">
-            <span class="rate-chip-lbl" id="dash-active-rate-label">🔒 Tasa Ajuste Tienda</span>
-            <strong id="dash-active-rate-val">Bs. 1.061,26</strong>
-            <span class="rate-chip-sub" id="dash-active-rate-spread">+12.9% · Redondeado</span>
           </div>
         </div>
         <div class="rates-strip-actions">
-          <button type="button" class="btn-micro" id="btn-dash-refresh-rates" title="Actualizar BCV $, BCV € y Binance en vivo">🔄 Referencias</button>
-          <button type="button" class="btn-primary" id="btn-dash-config-rates" style="padding:7px 14px; font-size:0.8rem;">⚙️ Fijar Tasa Tienda</button>
+          <button type="button" class="btn-micro" id="btn-dash-refresh-rates" title="Actualizar referencias informativas (no altera tus precios)">🔄 Referencias</button>
+          <button type="button" class="btn-primary" id="btn-dash-config-rates" style="padding:7px 14px; font-size:0.8rem;">⚙️ Cambiar Tasa Tienda</button>
         </div>
       </div>
       
@@ -923,7 +923,7 @@
                 <th>Clienta</th>
                 <th>Productos Vendidos</th>
                 <th>Pago</th>
-                <th>Total BCV</th>
+                <th>Total Venta</th>
                 <th>Ganancia Est.</th>
                 <th>Acciones</th>
               </tr>
@@ -978,8 +978,8 @@
                 <th>Manicurista / Salón</th>
                 <th>Teléfono</th>
                 <th>Insumos</th>
-                <th>Total USD</th>
-                <th>Total Bs</th>
+                <th>Total Bs.</th>
+                <th>Ref. USD</th>
                 <th>Acciones</th>
               </tr>
             </thead>
@@ -1188,8 +1188,8 @@
                 <th>Insumo</th>
                 <th>Categoría</th>
                 <th>SKU Único</th>
-                <th>Venta Base ($)</th>
-                <th>Público BCV ($)</th>
+                <th>Precio Ref. ($)</th>
+                <th>Precio Tienda (Bs.)</th>
                 <th>Costo Compra ($)</th>
                 <th>Margen Real</th>
                 <th>Stock Actual</th>
@@ -1303,113 +1303,57 @@
     <div id="subtab-admin-settings" class="admin-subtab-content" style="display:none;">
       <div class="settings-grid">
 
-        <!-- CONTROL DE TASAS REFERENCIALES (BCV $ / BCV € / BINANCE) Y TASA FIJA DE TIENDA -->
+        <!-- CONTROL DE TASA ACTIVA DE LA TIENDA (Bs./$) Y REFERENCIAS INFORMATIVAS -->
         <div class="settings-card rates-control-card" id="card-rates-control" style="grid-column: 1 / -1;">
           <div class="rates-card-top-row">
             <div class="card-icon-title" style="margin-bottom:0;">
-              <span class="card-icon">💱</span>
+              <span class="card-icon">🏷️</span>
               <div>
-                <h4 class="card-heading">Tasas de Referencia (BCV $ / € / Binance) & Tasa Fija de Tienda</h4>
+                <h4 class="card-heading">Tasa de la Tienda (Bs./$) &amp; Referencias de Mercado</h4>
                 <p class="card-subheading">
-                  Los precios que cargas en Inventario son tu <strong>Precio Base en USD Binance/Divisa</strong>.
-                  Aquí consultas las referencias del día y fijas la tasa a la que la tienda pública ajusta y redondea automáticamente el precio en <strong>USD BCV y Bolívares</strong> (invisible para el cliente).
+                  Todos los precios de la tienda pública se muestran primero en <strong>Bolívares (Bs.)</strong> multiplicando tu <strong>Precio Ref. ($) × Tasa de la Tienda</strong> (ej. $3.00 × 1.100 = <strong>Bs. 3.300,00</strong>) y debajo el precio exacto <strong>Ref. $3.00</strong> (sin mostrar BCV ni alterar dólares).
                 </p>
               </div>
             </div>
-            <div style="display:flex; flex-direction:column; align-items:flex-end; gap:4px;">
-              <button type="button" class="btn-secondary" id="btn-cfg-refresh-rates" style="padding:7px 14px; font-size:0.8rem;">
-                🔄 Actualizar Referencias en Vivo
-              </button>
-              <span id="cfg-rates-updated-at" style="font-size:0.72rem; color:var(--text-muted);">Solo referenciales · nunca borran tu tasa fija</span>
-            </div>
           </div>
 
-          <!-- 3 TARJETAS DE TASAS REFERENCIALES EN VIVO -->
-          <div class="rates-ref-grid">
-            <div class="rate-ref-card ref-usd">
-              <div class="rate-ref-card-head">
-                <span>💵 Dólar Oficial BCV</span>
-                <span class="rate-ref-pill">USD</span>
-              </div>
-              <div class="rate-ref-card-val" id="cfg-ref-bcv-usd">Bs. 947,40</div>
-              <div class="rate-ref-card-foot" id="cfg-ref-bcv-foot">Tasa oficial mostrada al cliente</div>
-            </div>
-            <div class="rate-ref-card ref-eur">
-              <div class="rate-ref-card-head">
-                <span>💶 Euro Oficial BCV</span>
-                <span class="rate-ref-pill">EUR</span>
-              </div>
-              <div class="rate-ref-card-val" id="cfg-ref-bcv-eur">Bs. 1.011,45</div>
-              <div class="rate-ref-card-foot">Referencia oficial Euro BCV</div>
-            </div>
-            <div class="rate-ref-card ref-bin">
-              <div class="rate-ref-card-head">
-                <span>🟡 Binance / Paralelo</span>
-                <span class="rate-ref-pill">USDT</span>
-              </div>
-              <div class="rate-ref-card-val" id="cfg-ref-binance">Bs. 1.061,26</div>
-              <div class="rate-ref-card-foot">Referencia mercado de reposición</div>
-            </div>
-          </div>
-
-          <!-- CONFIGURACIÓN DE TASA FIJA Y REDONDEO -->
-          <div class="rates-policy-box">
-            <div class="form-grid-3">
-              <div class="form-group" style="margin-bottom:8px;">
-                <label for="cfg-pricing-mode" class="form-label">Modo de Ajuste de Precios:</label>
-                <select id="cfg-pricing-mode" class="select-styled">
-                  <option value="manual">🔒 Tasa Fija Manual (Tú eliges la tasa)</option>
-                  <option value="auto_binance">⚡ Automática (Seguir Binance en vivo)</option>
-                  <option value="bcv_direct">💵 Sin ajuste (1:1 BCV Oficial)</option>
-                </select>
-              </div>
-              <div class="form-group" style="margin-bottom:8px;">
-                <label for="cfg-fixed-rate-bs" class="form-label">Tasa Fija de Tienda (Bs / $): *</label>
-                <input type="number" step="0.01" min="0" id="cfg-fixed-rate-bs" class="form-input" placeholder="Ej: 1100.00">
-                <div class="rates-quick-copy-row">
+          <!-- CONFIGURACIÓN PRINCIPAL: TASA DE LA TIENDA -->
+          <div class="rates-policy-box" style="margin-top:12px;">
+            <div style="display:flex; gap:14px; align-items:flex-end; flex-wrap:wrap;">
+              <div class="form-group" style="margin-bottom:0; flex:1; min-width:220px;">
+                <label for="cfg-fixed-rate-bs" class="form-label" style="font-weight:800; color:var(--ty-primary-dark);">🏷️ Tasa de la Tienda Activa (Bs. / $): *</label>
+                <input type="number" step="0.01" min="1" id="cfg-fixed-rate-bs" class="form-input" placeholder="Ej: 1100.00" style="font-size:1.15rem; font-weight:800;">
+                <div class="rates-quick-copy-row" style="margin-top:6px;">
                   <button type="button" class="btn-micro" id="btn-copy-binance-to-fixed">Copiar Binance</button>
                   <button type="button" class="btn-micro" id="btn-copy-eur-to-fixed">Copiar BCV €</button>
                   <button type="button" class="btn-micro" id="btn-copy-usd-to-fixed">Copiar BCV $</button>
                 </div>
               </div>
-              <div class="form-group" style="margin-bottom:8px;">
-                <label for="cfg-price-rounding" class="form-label">Redondeo de Precios BCV:</label>
-                <select id="cfg-price-rounding" class="select-styled">
-                  <option value="ceil_half">⬆️ Redondeo arriba a $0.50 (ej. $29.27 → $29.50)</option>
-                  <option value="ceil_int">⬆️ Redondeo arriba al $1 entero (ej. $29.27 → $30.00)</option>
-                  <option value="round_half">🔄 Al $0.50 más cercano (ej. $29.27 → $29.50)</option>
-                  <option value="round_int">🔄 Al $1 entero más cercano (ej. $29.27 → $29.00)</option>
-                  <option value="exact">🎯 Exacto a 2 decimales (sin redondeo)</option>
-                </select>
+              <div style="display:none;">
+                <select id="cfg-pricing-mode"><option value="manual" selected>manual</option></select>
+                <select id="cfg-price-rounding"><option value="exact" selected>exact</option></select>
+              </div>
+              <div class="buttons-row" style="margin-bottom:2px;">
+                <button type="button" class="btn-primary" id="btn-save-rates-policy" style="padding:11px 22px; font-weight:800;">
+                  💾 Guardar Tasa de la Tienda en la Nube
+                </button>
               </div>
             </div>
 
-            <div class="form-group" style="margin:10px 0 12px; padding:10px 12px; background:var(--bg-subtle); border:1px solid var(--border-rose); border-radius:var(--radius-md);">
-              <label for="cfg-bcv-sync-mode" class="form-label" style="margin-bottom:5px;">⚡ Cuándo actualizar la Tasa Oficial BCV:</label>
-              <select id="cfg-bcv-sync-mode" class="select-styled">
-                <option value="bcv_direct">⚡ Al publicar BCV (bcv.org.ve directo · toma la tasa del lunes los viernes en la tarde para el fds)</option>
-                <option value="fecha_valor">📅 Solo fecha valor vigente del día (espera al día hábil siguiente)</option>
-              </select>
-              <span class="form-hint" style="display:block; margin-top:4px;">
-                Activo por defecto en <strong>bcv.org.ve directo</strong>: en cuanto el BCV publique la nueva tasa en la tarde, ambas apps trabajan con ese precio de inmediato (incluyendo fines de semana).
-              </span>
-            </div>
-
             <!-- VISTA PREVIA EN VIVO CON PRODUCTOS REALES -->
-            <div class="rates-preview-panel">
+            <div class="rates-preview-panel" style="margin-top:14px;">
               <div class="rates-preview-header">
-                <strong>👀 Vista previa en vivo (cómo verán los clientes tus productos actuales):</strong>
-                <span class="panel-tag" id="cfg-rates-factor-badge">Factor: +0.0%</span>
+                <strong>👀 Vista previa en vivo (exactamente como lo verán tus clientes en la tienda):</strong>
+                <span class="panel-tag" id="cfg-rates-factor-badge">Tasa Tienda: Bs. 1.100,00 / $</span>
               </div>
               <div class="table-responsive">
                 <table class="styled-table" style="font-size:0.82rem; margin:0;">
                   <thead>
                     <tr>
                       <th>Producto</th>
-                      <th>Base Binance ($)</th>
-                      <th>Equiv. Exacto BCV</th>
-                      <th>Publicado Redondeado</th>
-                      <th>Total al Cliente (Bs)</th>
+                      <th>Precio Ref. ($)</th>
+                      <th>Línea 1 en Tienda (Bs.)</th>
+                      <th>Línea 2 en Tienda</th>
                     </tr>
                   </thead>
                   <tbody id="rates-live-preview-tbody"></tbody>
@@ -1417,10 +1361,52 @@
               </div>
             </div>
 
-            <div class="buttons-row" style="margin-top:14px;">
-              <button type="button" class="btn-primary" id="btn-save-rates-policy" style="padding:10px 22px; font-weight:800;">
-                💾 Guardar Tasa Fija y Redondeo en la Nube
-              </button>
+            <!-- BLOQUE SECUNDARIO: REFERENCIAS DE MERCADO (SOLO INFORMATIVO · NO ALTERA PRECIOS) -->
+            <div style="margin-top:16px; padding-top:14px; border-top:1px dashed var(--border-light);">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+                <div>
+                  <strong style="font-size:0.86rem; color:var(--text-main);">📊 Tasas de Referencia del Mercado <span style="font-weight:600; color:var(--text-muted);">(Solo informativas · nunca alteran los precios de tus productos)</span></strong>
+                  <div id="cfg-rates-updated-at" style="font-size:0.72rem; color:var(--text-muted);">Solo consulta interna · tu Tasa de la Tienda manda siempre</div>
+                </div>
+                <button type="button" class="btn-secondary" id="btn-cfg-refresh-rates" style="padding:6px 12px; font-size:0.78rem;">
+                  🔄 Actualizar Referencias
+                </button>
+              </div>
+
+              <div class="rates-ref-grid">
+                <div class="rate-ref-card ref-usd">
+                  <div class="rate-ref-card-head">
+                    <span>💵 BCV Dólar (Ref.)</span>
+                    <span class="rate-ref-pill">INFO</span>
+                  </div>
+                  <div class="rate-ref-card-val" id="cfg-ref-bcv-usd">Bs. 947,40</div>
+                  <div class="rate-ref-card-foot" id="cfg-ref-bcv-foot">Solo referencia informativa</div>
+                </div>
+                <div class="rate-ref-card ref-eur">
+                  <div class="rate-ref-card-head">
+                    <span>💶 BCV Euro (Ref.)</span>
+                    <span class="rate-ref-pill">INFO</span>
+                  </div>
+                  <div class="rate-ref-card-val" id="cfg-ref-bcv-eur">Bs. 1.011,45</div>
+                  <div class="rate-ref-card-foot">Solo referencia informativa</div>
+                </div>
+                <div class="rate-ref-card ref-bin">
+                  <div class="rate-ref-card-head">
+                    <span>🟡 Binance / Paralelo (Ref.)</span>
+                    <span class="rate-ref-pill">INFO</span>
+                  </div>
+                  <div class="rate-ref-card-val" id="cfg-ref-binance">Bs. 1.061,26</div>
+                  <div class="rate-ref-card-foot">Solo referencia de mercado</div>
+                </div>
+              </div>
+
+              <div class="form-group" style="margin:10px 0 0; padding:8px 12px; background:var(--bg-subtle); border:1px solid var(--border-light); border-radius:var(--radius-md);">
+                <label for="cfg-bcv-sync-mode" class="form-label" style="margin-bottom:4px; font-size:0.78rem; color:var(--text-secondary);">Consulta opcional de referencia BCV (solo informativa):</label>
+                <select id="cfg-bcv-sync-mode" class="select-styled" style="font-size:0.8rem;">
+                  <option value="bcv_direct">⚡ Al publicar BCV (incluye próxima fecha valor para fds)</option>
+                  <option value="fecha_valor">📅 Solo fecha valor vigente del día</option>
+                </select>
+              </div>
             </div>
           </div>
         </div>
@@ -1465,8 +1451,8 @@
 
           <div class="form-grid-2">
             <div class="form-group">
-              <label for="cfg-rate-bcv" class="form-label">Tasa del Día (Bs / USD):</label>
-              <input type="number" step="0.01" id="cfg-rate-bcv" class="form-input" value="887.30">
+              <label for="cfg-rate-bcv" class="form-label">Tasa BCV (Solo referencia informativa):</label>
+              <input type="number" step="0.01" id="cfg-rate-bcv" class="form-input" value="947.40" readonly style="background:var(--bg-subtle); color:var(--text-secondary);" title="Solo informativa · Para cambiar los precios edita la Tasa de la Tienda arriba">
             </div>
             <div class="form-group">
               <label for="cfg-whatsapp" class="form-label">WhatsApp de Pedidos:</label>
@@ -1986,7 +1972,7 @@
               </div>
 
               <div class="form-group" style="margin-bottom:0;">
-                <label for="ds-prod-price" class="form-label">Precio Unit. ($ BCV):</label>
+                <label for="ds-prod-price" class="form-label">Precio Unit. (Ref. $):</label>
                 <input type="number" id="ds-prod-price" class="form-input" step="0.01" min="0" placeholder="0.00">
               </div>
 
@@ -2058,10 +2044,9 @@
               <div class="ds-summary-main">
                 <span class="ds-summary-label">Total de la Venta</span>
                 <div class="ds-summary-usd-row">
-                  <strong id="ds-summary-usd">$0.00</strong>
-                  <span class="price-bcv-tag">BCV</span>
+                  <strong id="ds-summary-bs">Bs. 0,00</strong>
                 </div>
-                <div class="ds-summary-bs" id="ds-summary-bs">Bs. 0,00</div>
+                <div class="ds-summary-bs" id="ds-summary-usd">Ref. $0.00</div>
               </div>
               <div class="ds-summary-meta">
                 <div>📦 <span id="ds-summary-units">0</span> unidades</div>
@@ -2114,8 +2099,8 @@
           <span id="rz-time">18:00</span>
         </div>
         <div class="row-item">
-          <span>Tasa Oficial BCV:</span>
-          <span id="rz-rate">Bs. 887.30 / $</span>
+          <span>Tasa de la Tienda:</span>
+          <span id="rz-rate">Bs. 1.100,00 / $</span>
         </div>
 
         <div class="divider-line"></div>
@@ -2397,7 +2382,7 @@
 
           <div class="form-grid-3">
             <div class="form-group">
-              <label for="prod-price-usd" class="form-label">Precio Venta Base ($ Binance): *</label>
+              <label for="prod-price-usd" class="form-label">Precio Ref. ($): *</label>
               <input type="number" step="0.01" id="prod-price-usd" class="form-input" placeholder="25.00" required>
             </div>
             <div class="form-group">
@@ -2411,7 +2396,7 @@
           </div>
 
           <div id="prod-bcv-live-preview" class="prod-bcv-preview-bar">
-            💡 En la tienda pública se mostrará ajustado a: <strong>$0.00 BCV</strong> (Bs. 0,00)
+            💡 En tienda pública se verá: <strong>Bs. 0,00</strong> · Ref. $0.00
           </div>
 
           <div class="form-grid-2">
@@ -2512,7 +2497,7 @@
             <div class="quote-pill-id" id="print-quote-id">COT-2026-0001</div>
             <p><strong>Fecha:</strong> <span id="print-quote-date">21/10/2026</span></p>
             <p><strong>Validez:</strong> <span id="print-quote-validity">7 días hábiles</span></p>
-            <p><strong>Tasa referencial:</strong> <span id="print-quote-rate">Bs. 887.30 / $</span></p>
+            <p><strong>Moneda:</strong> <span id="print-quote-rate">Bolívares (Bs.) y Ref. $</span></p>
           </div>
         </div>
 
@@ -2531,28 +2516,28 @@
             <tr>
               <th>Cant.</th>
               <th>Descripción del Insumo</th>
-              <th>Precio Unit. ($)</th>
-              <th>Total ($)</th>
-              <th>Total (Bs)</th>
+              <th>Precio Unit. (Bs.)</th>
+              <th>Total (Bs.)</th>
+              <th>Ref. ($)</th>
             </tr>
           </thead>
           <tbody id="print-quote-items-body"></tbody>
           <tfoot>
             <tr>
               <td colspan="3" class="text-right font-bold">Subtotal Insumos:</td>
-              <td class="font-bold" id="print-quote-subtotal-usd">$0.00</td>
-              <td class="font-bold" id="print-quote-subtotal-bs">Bs. 0.00</td>
+              <td class="font-bold" id="print-quote-subtotal-bs">Bs. 0,00</td>
+              <td class="font-bold" id="print-quote-subtotal-usd">Ref. $0.00</td>
             </tr>
             <tr class="grand-total-quote-row">
               <td colspan="3" class="text-right font-bold">TOTAL GENERAL:</td>
-              <td class="font-bold highlight-val" id="print-quote-grand-usd">$0.00</td>
-              <td class="font-bold highlight-val" id="print-quote-grand-bs">Bs. 0.00</td>
+              <td class="font-bold highlight-val" id="print-quote-grand-bs">Bs. 0,00</td>
+              <td class="font-bold highlight-val" id="print-quote-grand-usd">Ref. $0.00</td>
             </tr>
           </tfoot>
         </table>
 
         <div class="quote-terms-box">
-          <p><strong>Condiciones Comerciales:</strong> Precios calculados a la tasa oficial del BCV del día. Delivery en Maracaibo calculado según la dirección de entrega.</p>
+          <p><strong>Condiciones Comerciales:</strong> Precios vigentes en Bolívares y Ref. USD calculados a la tasa de la tienda. Delivery en Maracaibo calculado según la dirección de entrega.</p>
           <p class="quote-signature-note"><em>Gracias por preferir a Tiendas Yolo®.</em></p>
         </div>
       </div>
@@ -2701,6 +2686,6 @@
   <div id="toast-notification-container" class="toast-container"></div>
 
   <!-- SCRIPT PRIVADO DEL PANEL DE GESTIÓN -->
-  <script src="admin.js?v=20261220_v35"></script>
+  <script src="admin.js?v=20261222_v36"></script>
 </body>
 </html>
