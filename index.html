@@ -12,16 +12,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Administrador">
-  <link rel="icon" type="image/png" href="favicon.png?v=36">
-  <link rel="apple-touch-icon" href="icon-192.png?v=36">
-  <link rel="manifest" href="manifest-admin.webmanifest?v=36">
+  <link rel="icon" type="image/png" href="favicon.png?v=37">
+  <link rel="apple-touch-icon" href="icon-192.png?v=37">
+  <link rel="manifest" href="manifest-admin.webmanifest?v=37">
 
   <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com">
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=20261222_v36">
+  <link rel="stylesheet" href="styles.css?v=20261223_v37b">
   <style>
     /* Estilos Luxury Backoffice Tiendas Yolo */
     :root {
@@ -882,6 +882,14 @@
           </div>
         </div>
         <div class="kpi-card">
+          <div class="kpi-icon-wrap" style="background:#fef3c7; color:#b45309;">🛵</div>
+          <div class="kpi-info">
+            <span class="kpi-title">Deliveries Cobrados</span>
+            <h3 class="kpi-value" id="sales-kpi-deliveries-usd">$0.00</h3>
+            <span class="kpi-sub" id="sales-kpi-deliveries-sub">Bs. 0,00 · 0 deliveries</span>
+          </div>
+        </div>
+        <div class="kpi-card">
           <div class="kpi-icon-wrap" style="background:#e0f2fe; color:#0369a1;">💳</div>
           <div class="kpi-info" style="min-width:0; flex:1;">
             <span class="kpi-title">Por Método de Pago</span>
@@ -950,6 +958,7 @@
           <button class="filter-pill" data-order-filter="Entregado">Entregados (<span id="count-filter-delivered">0</span>)</button>
         </div>
         <div class="action-buttons">
+          <button type="button" class="btn-primary" id="btn-orders-new-manual">➕ Nuevo Pedido Manual / WhatsApp</button>
           <button class="btn-secondary" id="btn-export-orders-csv">📥 Exportar Pedidos (CSV)</button>
         </div>
       </div>
@@ -1074,7 +1083,7 @@
           <div class="kpi-info">
             <span class="kpi-title">Ingresos Totales</span>
             <h3 class="kpi-value" id="fin-pill-in-val">$0.00</h3>
-            <span class="kpi-sub">Ventas & mostrador</span>
+            <span class="kpi-sub" id="fin-pill-deliveries-sub">Ventas &amp; mostrador</span>
           </div>
         </div>
         <div class="kpi-card">
@@ -1884,15 +1893,16 @@
     </div>
   </div>
 
-  <!-- MODAL 1: REGISTRAR VENTA DIRECTA (CON DESCUENTO AUTOMÁTICO DE INVENTARIO Y CAJA) -->
+  <!-- MODAL 1: REGISTRAR / EDITAR VENTA O PEDIDO MANUAL (PICKUP / DELIVERY GPS + CAJA + STOCK) -->
   <div class="modal-overlay" id="modal-direct-sale" style="display:none;">
-    <div class="modal-window" style="max-width:760px;">
+    <div class="modal-window" style="max-width:790px;">
       <div class="modal-header">
-        <h3 class="modal-title">🧾 Registrar Venta Directa</h3>
+        <h3 class="modal-title" id="ds-modal-title">🧾 Registrar Venta / Pedido Manual</h3>
         <button type="button" class="close-modal-btn" data-close-modal="modal-direct-sale">✕</button>
       </div>
       <div class="modal-body">
         <form id="form-direct-sale">
+          <input type="hidden" id="ds-edit-order-id" value="">
 
           <!-- PASO 1: CLIENTA Y CANAL -->
           <div class="ds-section-card">
@@ -1909,7 +1919,7 @@
                 </select>
               </div>
               <div class="form-group" style="margin-bottom:10px;">
-                <label for="ds-date" class="form-label">Fecha de la Venta: *</label>
+                <label for="ds-date" class="form-label">Fecha de la Venta / Pedido: *</label>
                 <input type="date" id="ds-date" class="form-input" required>
               </div>
             </div>
@@ -1930,6 +1940,7 @@
                   <option value="Teléfono">📞 Llamada / Teléfono</option>
                   <option value="Instagram">📸 Instagram</option>
                   <option value="Presencial">🏪 Presencial / Retiro</option>
+                  <option value="Tienda Web">🌐 Tienda Web</option>
                   <option value="Otro">🛍️ Otro canal</option>
                 </select>
               </div>
@@ -1941,12 +1952,90 @@
             </div>
           </div>
 
-          <!-- PASO 2: PRODUCTOS DEL INVENTARIO -->
+          <!-- PASO 2: MODALIDAD DE ENTREGA (PICKUP vs DELIVERY ESTILO YUMMY) -->
+          <div class="ds-section-card">
+            <div class="ds-section-heading">
+              <span class="ds-step-num">2</span>
+              <span>Entrega: Pickup o Delivery en Maracaibo</span>
+            </div>
+
+            <input type="hidden" id="ds-delivery-mode" value="pickup">
+            <input type="hidden" id="ds-delivery-km" value="">
+
+            <div class="delivery-mode-toggle">
+              <button type="button" class="delivery-mode-btn active" id="btn-ds-mode-pickup" data-delivery-mode="pickup">
+                🏪 Pickup / Retiro en Tienda ($0)
+              </button>
+              <button type="button" class="delivery-mode-btn" id="btn-ds-mode-delivery" data-delivery-mode="delivery-maracaibo">
+                🛵 Delivery en Maracaibo (Ruta GPS)
+              </button>
+            </div>
+
+            <div id="ds-delivery-details-box" class="ds-delivery-box" style="display:none;">
+              <div class="form-grid-2">
+                <div class="form-group" style="margin-bottom:0;">
+                  <label for="ds-delivery-zone" class="form-label" style="font-size:0.78rem;">Zona / Parroquia rápida (Maracaibo):</label>
+                  <select id="ds-delivery-zone" class="select-styled" style="font-size:0.82rem;">
+                    <option value="">-- Seleccionar zona o usar GPS/Mapa --</option>
+                    <option value="10.6054,-71.6593" data-name="Urb. El Trébol / C-2 Sur" data-km="0.5">Urb. El Trébol / C-2 Sur (~0.5 km)</option>
+                    <option value="10.6150,-71.6420" data-name="Sabaneta / Metrosol" data-km="2.6">Sabaneta / Metrosol (~2.6 km)</option>
+                    <option value="10.5850,-71.6450" data-name="San Francisco / Coromoto / Sierra Maestra" data-km="3.4">San Francisco / Coromoto (~3.4 km)</option>
+                    <option value="10.6350,-71.6600" data-name="Circunvalación 2 / Amparo" data-km="4.0">Circunvalación 2 / Amparo (~4.0 km)</option>
+                    <option value="10.6480,-71.6350" data-name="Delicias / Paraíso" data-km="6.6">Delicias / Paraíso (~6.6 km)</option>
+                    <option value="10.6600,-71.6650" data-name="La Limpia / Curva de Molina" data-km="7.4">La Limpia / Curva de Molina (~7.4 km)</option>
+                    <option value="10.6550,-71.6250" data-name="5 de Julio / Indio Mara" data-km="8.1">5 de Julio / Indio Mara (~8.1 km)</option>
+                    <option value="10.6450,-71.6080" data-name="El Milagro / Santa Lucía" data-km="8.7">El Milagro / Santa Lucía (~8.7 km)</option>
+                    <option value="10.6750,-71.6550" data-name="Los Olivos / La Victoria" data-km="9.5">Los Olivos / La Victoria (~9.5 km)</option>
+                    <option value="10.6650,-71.6150" data-name="Bella Vista / Cecilio Acosta" data-km="10.0">Bella Vista / Cecilio Acosta (~10.0 km)</option>
+                    <option value="10.6950,-71.6250" data-name="Zona Norte / Fuerzas Armadas" data-km="13.0">Zona Norte / Fuerzas Armadas (~13.0 km)</option>
+                  </select>
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                  <label for="ds-delivery-fee-usd" class="form-label" style="font-size:0.78rem; color:var(--ty-primary-dark); font-weight:800;">🛵 Costo Delivery (Ref. $ — editable):</label>
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <input type="number" id="ds-delivery-fee-usd" class="form-input" step="0.10" min="0" value="0.00" placeholder="Ej: 2.50" style="font-weight:800;">
+                    <span id="ds-delivery-fee-bs" style="font-size:0.78rem; font-weight:700; color:var(--ty-primary); white-space:nowrap;">Bs. 0,00</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="ds-delivery-address" class="form-label" style="font-size:0.78rem;">Dirección escrita / Sector / Punto de referencia:</label>
+                <input type="text" id="ds-delivery-address" class="form-input" placeholder="Ej: Calle 72 con Av. 15, Edif. Las Palmas, PB">
+              </div>
+
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="ds-delivery-coords" class="form-label" style="font-size:0.78rem;">📍 Enlace de Google Maps (WhatsApp) o Coordenadas GPS:</label>
+                <div class="ds-gps-row">
+                  <input type="text" id="ds-delivery-coords" class="form-input" placeholder="Pega link de Maps (maps.app.goo.gl / google.com/maps) o Lat, Lng">
+                  <button type="button" class="btn-primary" id="btn-ds-calc-gps" style="padding:8px 12px; font-size:0.8rem; white-space:nowrap;">📍 Calcular</button>
+                  <button type="button" class="btn-secondary" id="btn-ds-my-gps" style="padding:8px 10px; font-size:0.8rem; white-space:nowrap;" title="Usar GPS del dispositivo">🛰️ GPS</button>
+                </div>
+              </div>
+
+              <div class="ds-gps-badge" id="ds-gps-badge">
+                <span id="ds-gps-badge-text">📍 Toca el mapa, selecciona una zona o pega el link de WhatsApp para calcular la ruta.</span>
+              </div>
+
+              <!-- MAPA INTERACTIVO ESTILO YUMMY (ORIGEN TIENDAS YOLO -> DESTINO CLIENTA) -->
+              <div id="ds-yummy-map" class="ds-yummy-map">
+                <div class="ds-map-offline-fallback">
+                  <span>🗺️ Cargando mapa interactivo de Maracaibo...</span>
+                  <small>Pin rosa: Tiendas Yolo® (Urb. El Trébol) · Pin verde: Destino (arrastrable)</small>
+                </div>
+              </div>
+              <div style="font-size:0.72rem; color:var(--text-muted); margin-top:-4px;">
+                💡 Toca en el mapa o arrastra el pin verde para ubicar la entrega exacta; el costo de delivery siempre puedes ajustarlo manualmente arriba.
+              </div>
+            </div>
+          </div>
+
+          <!-- PASO 3: PRODUCTOS DEL INVENTARIO -->
           <div class="ds-section-card">
             <div class="ds-section-heading" style="justify-content:space-between;">
               <div style="display:flex; align-items:center; gap:8px;">
-                <span class="ds-step-num">2</span>
-                <span>Productos Vendidos <small style="font-weight:500; opacity:0.8;">(descuenta stock solo)</small></span>
+                <span class="ds-step-num">3</span>
+                <span>Productos Vendidos <small style="font-weight:500; opacity:0.8;">(ajusta stock automáticamente)</small></span>
               </div>
               <button type="button" id="btn-toggle-ds-custom" class="ds-link-btn">+ Artículo fuera de catálogo</button>
             </div>
@@ -2006,17 +2095,17 @@
               </div>
             </div>
 
-            <!-- CARRITO INTERNO DE LA VENTA -->
+            <!-- CARRITO INTERNO DE LA VENTA (CON EDICIÓN EN LÍNEA DE CANTIDAD Y PRECIO) -->
             <div id="ds-items-list" class="ds-items-list">
               <div class="ds-empty-items">Aún no has añadido productos a esta venta. Selecciona uno arriba y pulsa <strong>➕ Añadir</strong>.</div>
             </div>
           </div>
 
-          <!-- PASO 3: PAGO Y RESUMEN -->
+          <!-- PASO 4: COBRO, REFERENCIA, ESTADO Y RESUMEN TOTAL DE FACTURA -->
           <div class="ds-section-card">
             <div class="ds-section-heading">
-              <span class="ds-step-num">3</span>
-              <span>Cobro y Caja Destino</span>
+              <span class="ds-step-num">4</span>
+              <span>Cobro, Estado y Cuadre de Factura</span>
             </div>
 
             <div class="form-grid-3">
@@ -2030,33 +2119,69 @@
                 </select>
               </div>
               <div class="form-group" style="margin-bottom:8px;">
-                <label for="ds-payment-ref" class="form-label">Referencia (opcional):</label>
+                <label for="ds-payment-ref" class="form-label">Referencia Bancaria:</label>
                 <input type="text" id="ds-payment-ref" class="form-input" placeholder="Ej: Ref #4821">
               </div>
               <div class="form-group" style="margin-bottom:8px;">
-                <label for="ds-notes" class="form-label">Nota / Entrega:</label>
-                <input type="text" id="ds-notes" class="form-input" placeholder="Ej: Retiró en Av. C2">
+                <label for="ds-order-status" class="form-label">Estado del Pedido: *</label>
+                <select id="ds-order-status" class="select-styled" required>
+                  <option value="Entregado" selected>🎉 Entregado (ya despachado)</option>
+                  <option value="Confirmado">✅ Confirmado (listo para preparar)</option>
+                  <option value="En Preparación">📦 En Preparación</option>
+                  <option value="En Delivery">🚚 En Delivery</option>
+                  <option value="Pendiente">⏳ Pendiente de pago</option>
+                  <option value="Cancelado">❌ Cancelado / Anulado</option>
+                </select>
               </div>
             </div>
 
-            <!-- RESUMEN TOTAL EN VIVO -->
-            <div class="ds-summary-box">
-              <div class="ds-summary-main">
-                <span class="ds-summary-label">Total de la Venta</span>
-                <div class="ds-summary-usd-row">
-                  <strong id="ds-summary-bs">Bs. 0,00</strong>
+            <div class="form-grid-2">
+              <div class="form-group" style="margin-bottom:8px;">
+                <label for="ds-discount-usd" class="form-label">Descuento (Ref. $, opcional):</label>
+                <input type="number" id="ds-discount-usd" class="form-input" step="0.01" min="0" value="0" placeholder="0.00">
+              </div>
+              <div class="form-group" style="margin-bottom:8px;">
+                <label for="ds-notes" class="form-label">Nota / Detalle de Entrega:</label>
+                <input type="text" id="ds-notes" class="form-input" placeholder="Ej: Retiró en Av. C2 / Entregar después de las 3pm">
+              </div>
+            </div>
+
+            <!-- RESUMEN TOTAL EN VIVO (PRODUCTOS + DELIVERY = TOTAL REFERENCIA) -->
+            <div class="ds-summary-box" style="flex-direction:column; align-items:stretch;">
+              <div class="ds-invoice-breakdown">
+                <div class="ds-breakdown-row">
+                  <span>🛍️ Subtotal Productos:</span>
+                  <span id="ds-summary-subtotal">Bs. 0,00 (Ref. $0.00)</span>
                 </div>
-                <div class="ds-summary-bs" id="ds-summary-usd">Ref. $0.00</div>
+                <div class="ds-breakdown-row" id="ds-summary-discount-row" style="display:none; color:#059669;">
+                  <span>🏷️ Descuento aplicado:</span>
+                  <span id="ds-summary-discount">-Bs. 0,00 (-$0.00)</span>
+                </div>
+                <div class="ds-breakdown-row" id="ds-summary-delivery-row" style="display:none;">
+                  <span id="ds-summary-delivery-label">🛵 Delivery Maracaibo:</span>
+                  <span id="ds-summary-delivery">Bs. 0,00 (Ref. $0.00)</span>
+                </div>
               </div>
-              <div class="ds-summary-meta">
-                <div>📦 <span id="ds-summary-units">0</span> unidades</div>
-                <div>💸 Costo est.: <strong id="ds-summary-cost">$0.00</strong></div>
-                <div style="color:#15803d; font-weight:700;">📈 Ganancia est.: <strong id="ds-summary-profit">+$0.00</strong></div>
+
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap;">
+                <div class="ds-summary-main">
+                  <span class="ds-summary-label">Total Factura (Productos + Delivery)</span>
+                  <div class="ds-summary-usd-row">
+                    <strong id="ds-summary-bs">Bs. 0,00</strong>
+                  </div>
+                  <div class="ds-summary-bs" id="ds-summary-usd">Ref. $0.00</div>
+                  <div class="ds-ref-cuadre-pill">🔗 Monto exacto asociado a la Referencia Bancaria / Caja</div>
+                </div>
+                <div class="ds-summary-meta">
+                  <div>📦 <span id="ds-summary-units">0</span> unidades</div>
+                  <div>💸 Costo mercancía: <strong id="ds-summary-cost">$0.00</strong></div>
+                  <div style="color:#15803d; font-weight:700;">📈 Ganancia mercancía: <strong id="ds-summary-profit">+$0.00</strong></div>
+                </div>
               </div>
             </div>
 
-            <p class="ds-auto-sync-note">
-              ✅ Al guardar: descuenta el stock del inventario, ingresa el monto a tu Caja/Libro Diario, actualiza la clienta y respalda en Google Sheets.
+            <p class="ds-auto-sync-note" id="ds-auto-sync-note">
+              ✅ Al guardar: ajusta stock del inventario, cuadra el monto exacto en tu Caja/Libro Diario, guarda ruta/delivery y respalda en Google Sheets.
             </p>
           </div>
 
@@ -2128,11 +2253,15 @@
 
         <div class="divider-line"></div>
         <div class="row-item">
-          <span>( + ) Total Ventas de Hoy:</span>
+          <span>( + ) Total Ventas Cobradas:</span>
           <strong id="rz-total-sales">$0.00</strong>
         </div>
         <div class="row-item">
-          <span>( - ) Gastos / Salidas de Hoy:</span>
+          <span>🛵 Deliveries Cobrados (incl.):</span>
+          <strong id="rz-deliveries-summary">0 · $0.00 (Bs. 0,00)</strong>
+        </div>
+        <div class="row-item">
+          <span>( - ) Gastos / Salidas:</span>
           <strong id="rz-total-expenses" style="color:#b91c1c;">$0.00</strong>
         </div>
         <div class="divider-line"></div>
@@ -2524,17 +2653,29 @@
           <tbody id="print-quote-items-body"></tbody>
           <tfoot>
             <tr>
-              <td colspan="3" class="text-right font-bold">Subtotal Insumos:</td>
+              <td colspan="3" class="text-right font-bold">Subtotal Productos:</td>
               <td class="font-bold" id="print-quote-subtotal-bs">Bs. 0,00</td>
               <td class="font-bold" id="print-quote-subtotal-usd">Ref. $0.00</td>
             </tr>
+            <tr id="print-quote-discount-row" style="display:none; color:#059669;">
+              <td colspan="3" class="text-right font-bold">Descuento aplicado:</td>
+              <td class="font-bold" id="print-quote-discount-bs">-Bs. 0,00</td>
+              <td class="font-bold" id="print-quote-discount-usd">-$0.00</td>
+            </tr>
+            <tr id="print-quote-delivery-row" style="display:none;">
+              <td colspan="3" class="text-right font-bold" id="print-quote-delivery-label">🛵 Delivery Maracaibo:</td>
+              <td class="font-bold" id="print-quote-delivery-bs">Bs. 0,00</td>
+              <td class="font-bold" id="print-quote-delivery-usd">Ref. $0.00</td>
+            </tr>
             <tr class="grand-total-quote-row">
-              <td colspan="3" class="text-right font-bold">TOTAL GENERAL:</td>
+              <td colspan="3" class="text-right font-bold">TOTAL COBRADO / GENERAL:</td>
               <td class="font-bold highlight-val" id="print-quote-grand-bs">Bs. 0,00</td>
               <td class="font-bold highlight-val" id="print-quote-grand-usd">Ref. $0.00</td>
             </tr>
           </tfoot>
         </table>
+
+        <div id="print-quote-payment-meta" style="display:none; margin-top:10px; padding:9px 12px; border-radius:8px; background:#fdf6f9; border:1px solid #e7c2d3; font-size:0.82rem; color:#471431;"></div>
 
         <div class="quote-terms-box">
           <p><strong>Condiciones Comerciales:</strong> Precios vigentes en Bolívares y Ref. USD calculados a la tasa de la tienda. Delivery en Maracaibo calculado según la dirección de entrega.</p>
@@ -2685,7 +2826,29 @@
 
   <div id="toast-notification-container" class="toast-container"></div>
 
+  <!-- MODAL: VISOR DE RUTA DE DELIVERY (ESTILO YUMMY) -->
+  <div class="modal-overlay" id="modal-route-viewer" style="display:none; z-index:106000;">
+    <div class="modal-window" style="max-width:600px; width:94%;">
+      <div class="modal-header">
+        <h3 class="modal-title" id="rv-modal-title">🗺️ Ruta de Delivery — Tiendas Yolo®</h3>
+        <button type="button" class="close-modal-btn" data-close-modal="modal-route-viewer">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+        <div id="rv-info-summary" style="background:var(--bg-subtle); border:1px solid var(--border-rose); border-radius:var(--radius-md); padding:12px; font-size:0.84rem; line-height:1.45;"></div>
+        <div id="route-viewer-map" class="route-viewer-map"></div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <a id="btn-rv-open-maps" href="#" target="_blank" rel="noopener noreferrer" class="btn-primary" style="flex:1; justify-content:center; text-decoration:none; background:#0f9d58;">
+            🚗 Abrir Ruta en Google Maps
+          </a>
+          <button type="button" id="btn-rv-send-motorizado" class="btn-motorizado" style="flex:1; justify-content:center; padding:10px 14px;">
+            🛵 Enviar al Motorizado (WhatsApp)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- SCRIPT PRIVADO DEL PANEL DE GESTIÓN -->
-  <script src="admin.js?v=20261222_v36"></script>
+  <script src="admin.js?v=20261223_v37b"></script>
 </body>
 </html>
