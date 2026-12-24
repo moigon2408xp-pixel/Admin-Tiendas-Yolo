@@ -12,16 +12,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Administrador">
-  <link rel="icon" type="image/png" href="favicon.png?v=37">
-  <link rel="apple-touch-icon" href="icon-192.png?v=37">
-  <link rel="manifest" href="manifest-admin.webmanifest?v=37">
+  <link rel="icon" type="image/png" href="favicon.png?v=37.2">
+  <link rel="apple-touch-icon" href="icon-192.png?v=37.2">
+  <link rel="manifest" href="manifest-admin.webmanifest?v=37.2">
 
   <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com">
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=20261223_v37b">
+  <link rel="stylesheet" href="styles.css?v=20261224_v37_2">
   <style>
     /* Estilos Luxury Backoffice Tiendas Yolo */
     :root {
@@ -1178,19 +1178,28 @@
 
     <!-- SUB-VISTA 5: INVENTARIO & STOCK CON SKU ÚNICO -->
     <div id="subtab-admin-inventory" class="admin-subtab-content" style="display:none;">
-      <div class="module-action-bar">
+      <div class="module-action-bar inv-toolbar-bar">
         <div class="search-micro-box wide-search">
           <input type="text" id="inv-search-input" placeholder="Filtrar insumo por nombre, categoría o SKU único...">
         </div>
-        <div class="action-buttons">
-          <button class="btn-primary" id="btn-new-product">+ Nuevo Insumo</button>
-          <button class="btn-secondary" id="btn-manage-categories">🏷️ Rubros / Categorías</button>
-          <button class="btn-secondary" id="btn-export-inventory-csv">📥 Exportar Stock (CSV)</button>
+        <div class="action-buttons inv-action-buttons">
+          <button type="button" class="inv-stock-lock-btn is-locked" id="btn-toggle-inv-stock-lock" aria-pressed="false" title="Activa o desactiva los botones rápidos +/- para evitar toques accidentales al desplazarte">
+            <span class="inv-lock-icon" aria-hidden="true">🔒</span>
+            <span class="inv-lock-label">Stock Protegido</span>
+          </button>
+          <button type="button" class="btn-primary" id="btn-new-product">+ Nuevo Insumo</button>
+          <button type="button" class="btn-secondary" id="btn-manage-categories">🏷️ Rubros / Categorías</button>
+          <button type="button" class="btn-secondary" id="btn-export-inventory-csv">📥 Exportar Stock (CSV)</button>
         </div>
       </div>
 
+      <div id="inv-stock-mode-banner" class="inv-stock-mode-banner is-locked" role="status">
+        🔒 <strong>Desplazamiento seguro activo:</strong> los botones rápidos +/− están ocultos para evitar roces al navegar. Toca cualquier cantidad para ajustar ese producto o pulsa <em>Stock Protegido</em> para conteo rápido.
+      </div>
+
       <div class="panel-box full-width-panel">
-        <div class="table-responsive">
+        <!-- Vista Tabla (Computadora / Tablet ancha) -->
+        <div class="table-responsive inv-desktop-view">
           <table class="styled-table" id="inventory-table">
             <thead>
               <tr>
@@ -1209,6 +1218,9 @@
             <tbody id="inventory-table-body"></tbody>
           </table>
         </div>
+
+        <!-- Vista Tarjetas Seguras (Celular <= 768px) -->
+        <div class="inv-mobile-view" id="inventory-mobile-cards"></div>
       </div>
     </div>
 
@@ -2824,6 +2836,51 @@
     </div>
   </div>
 
+  <!-- MODAL: AJUSTAR STOCK SEGURO (v37.2) -->
+  <div class="modal-overlay" id="modal-quick-stock" style="display:none; z-index:106500;">
+    <div class="modal-window qs-modal-window">
+      <div class="modal-header">
+        <h3 class="modal-title">📦 Ajustar Stock</h3>
+        <button type="button" class="close-modal-btn" data-close-modal="modal-quick-stock" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="modal-body qs-modal-body">
+        <div class="qs-prod-card">
+          <img id="qs-prod-img" src="logo-yolo.png" alt="" class="qs-prod-thumb" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
+          <div class="qs-prod-meta">
+            <div class="qs-prod-name" id="qs-prod-name">Producto</div>
+            <div class="qs-prod-sub">
+              <span class="sku-badge" id="qs-prod-sku">-</span>
+              <span class="qs-current-chip" id="qs-current-label">Actual: 0 u.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="qs-stepper-wrap">
+          <button type="button" class="qs-step-btn qs-step-dec" id="btn-qs-dec" aria-label="Restar 1 unidad">−</button>
+          <div class="qs-input-box">
+            <label for="input-qs-qty" class="qs-input-label">Nueva cantidad</label>
+            <input type="number" id="input-qs-qty" class="qs-qty-input" min="0" step="1" inputmode="numeric" value="0">
+          </div>
+          <button type="button" class="qs-step-btn qs-step-inc" id="btn-qs-inc" aria-label="Sumar 1 unidad">+</button>
+        </div>
+
+        <div class="qs-quick-deltas">
+          <button type="button" class="qs-delta-chip" data-qs-delta="-5">−5</button>
+          <button type="button" class="qs-delta-chip" data-qs-delta="+5">+5</button>
+          <button type="button" class="qs-delta-chip" data-qs-delta="+10">+10</button>
+          <button type="button" class="qs-delta-chip is-zero" id="btn-qs-zero">0 (Agotado)</button>
+        </div>
+
+        <div class="qs-delta-preview is-neutral" id="qs-delta-preview">Sin cambios</div>
+
+        <div class="qs-modal-actions">
+          <button type="button" class="btn-secondary" data-close-modal="modal-quick-stock">Cancelar</button>
+          <button type="button" class="btn-primary" id="btn-qs-save">✅ Guardar Stock</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast-notification-container" class="toast-container"></div>
 
   <!-- MODAL: VISOR DE RUTA DE DELIVERY (ESTILO YUMMY) -->
@@ -2849,6 +2906,6 @@
   </div>
 
   <!-- SCRIPT PRIVADO DEL PANEL DE GESTIÓN -->
-  <script src="admin.js?v=20261223_v37b"></script>
+  <script src="admin.js?v=20261224_v37_2"></script>
 </body>
 </html>
