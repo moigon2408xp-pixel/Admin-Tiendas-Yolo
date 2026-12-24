@@ -7705,3 +7705,802 @@ body.theme-dark .btn-route-view {
     height: 230px;
   }
 }
+
+/* ============================================================================
+   INVENTARIO SEGURO ANTI-ROCES & TARJETAS MÓVILES (v37.2)
+   ============================================================================ */
+.inv-toolbar-bar {
+  gap: 12px;
+}
+
+.inv-toolbar-bar .search-micro-box {
+  flex: 1 1 240px;
+  max-width: 380px;
+}
+
+.inv-toolbar-bar .search-micro-box input {
+  width: 100%;
+  padding: 9px 15px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-rose);
+  background: var(--bg-surface);
+  color: var(--text-main);
+  font-size: 0.85rem;
+  box-sizing: border-box;
+}
+
+.inv-toolbar-bar .search-micro-box input:focus {
+  outline: none;
+  border-color: var(--ty-primary);
+  box-shadow: 0 0 0 3px rgba(213, 133, 172, 0.22);
+}
+
+.inv-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.inv-stock-lock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 15px;
+  border-radius: var(--radius-pill);
+  font-size: 0.84rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: all 0.2s ease;
+}
+
+.inv-stock-lock-btn.is-locked {
+  background: linear-gradient(135deg, #fff5f9, #fce7f3);
+  color: #7c144e;
+  border: 1.5px solid #d585ac;
+  box-shadow: 0 2px 8px rgba(158, 60, 113, 0.14);
+}
+
+.inv-stock-lock-btn.is-locked:hover {
+  background: linear-gradient(135deg, #fce7f3, #f5d0e3);
+  border-color: #9e3c71;
+  transform: translateY(-1px);
+}
+
+.inv-stock-lock-btn.is-unlocked {
+  background: linear-gradient(135deg, #fef3c7, #fde68a);
+  color: #78350f;
+  border: 1.5px solid #d97706;
+  box-shadow: 0 3px 12px rgba(217, 119, 6, 0.28);
+}
+
+.inv-stock-lock-btn.is-unlocked:hover {
+  filter: brightness(0.97);
+  transform: translateY(-1px);
+}
+
+body.theme-dark .inv-stock-lock-btn.is-locked {
+  background: rgba(203, 91, 149, 0.22);
+  color: #fce7f3;
+  border-color: #d585ac;
+}
+
+body.theme-dark .inv-stock-lock-btn.is-unlocked {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.32), rgba(203, 91, 149, 0.26));
+  color: #fef3c7;
+  border-color: #fbbf24;
+}
+
+.inv-stock-mode-banner {
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: 0.81rem;
+  line-height: 1.45;
+  transition: all 0.2s ease;
+}
+
+.inv-stock-mode-banner.is-locked {
+  background: linear-gradient(135deg, rgba(253, 242, 248, 0.95), rgba(252, 231, 243, 0.72));
+  border: 1px solid rgba(213, 133, 172, 0.55);
+  color: #5c2142;
+}
+
+.inv-stock-mode-banner.is-unlocked {
+  background: linear-gradient(135deg, rgba(254, 243, 199, 0.92), rgba(253, 230, 138, 0.65));
+  border: 1px solid rgba(217, 119, 6, 0.55);
+  color: #78350f;
+}
+
+body.theme-dark .inv-stock-mode-banner.is-locked {
+  background: rgba(158, 60, 113, 0.18);
+  border-color: rgba(213, 133, 172, 0.4);
+  color: #f9d8e9;
+}
+
+body.theme-dark .inv-stock-mode-banner.is-unlocked {
+  background: rgba(217, 119, 6, 0.2);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+/* Pastilla segura de stock (Modo Protegido por defecto) */
+.inv-stock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--border-rose);
+  background: var(--bg-subtle);
+  color: var(--text-main);
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+}
+
+.inv-stock-pill:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(158, 60, 113, 0.16);
+  border-color: var(--ty-primary);
+}
+
+.inv-stock-pill.is-ok {
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.inv-stock-pill.is-low {
+  border-color: rgba(245, 158, 11, 0.52);
+  background: rgba(245, 158, 11, 0.11);
+}
+
+.inv-stock-pill.is-out {
+  border-color: rgba(239, 68, 68, 0.48);
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.inv-stock-qty {
+  font-weight: 800;
+  font-size: 0.9rem;
+}
+
+.inv-stock-state-tag {
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.inv-stock-pill.is-ok .inv-stock-state-tag {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.inv-stock-pill.is-low .inv-stock-state-tag {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.inv-stock-pill.is-out .inv-stock-state-tag {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+body.theme-dark .inv-stock-pill.is-ok .inv-stock-state-tag {
+  background: rgba(16, 185, 129, 0.25);
+  color: #86efac;
+}
+
+body.theme-dark .inv-stock-pill.is-low .inv-stock-state-tag {
+  background: rgba(245, 158, 11, 0.25);
+  color: #fde68a;
+}
+
+body.theme-dark .inv-stock-pill.is-out .inv-stock-state-tag {
+  background: rgba(239, 68, 68, 0.28);
+  color: #fca5a5;
+}
+
+.inv-stock-edit-cue {
+  font-size: 0.74rem;
+  opacity: 0.78;
+}
+
+/* Stepper rápido (solo visible cuando se desbloquea Ajuste Rápido +/-) */
+.inv-quick-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-subtle);
+  border: 1.5px solid rgba(217, 119, 6, 0.45);
+  border-radius: var(--radius-pill);
+  padding: 3px 5px;
+}
+
+.inv-stock-step-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--border-rose);
+  background: var(--bg-surface);
+  color: var(--ty-primary-dark);
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.14s ease, transform 0.12s ease;
+}
+
+.inv-stock-step-btn:hover:not(:disabled) {
+  background: var(--ty-pink-soft);
+  border-color: var(--ty-primary);
+}
+
+.inv-stock-step-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.inv-stock-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+body.theme-dark .inv-stock-step-btn {
+  color: #fce7f3;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.inv-stock-val-btn {
+  min-width: 34px;
+  padding: 4px 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.96rem;
+  font-weight: 800;
+  text-align: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  border-radius: 6px;
+}
+
+.inv-stock-val-btn:hover {
+  background: rgba(158, 60, 113, 0.12);
+}
+
+/* Vista responsive PC (tabla) vs Celular (tarjetas seguras sin scroll horizontal) */
+.inv-mobile-view {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.inv-mobile-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.inv-mobile-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.inv-mobile-thumb {
+  width: 46px;
+  height: 46px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid var(--border-light);
+  flex-shrink: 0;
+  background: #ffffff;
+}
+
+.inv-mobile-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inv-mobile-title {
+  font-weight: 800;
+  font-size: 0.92rem;
+  color: var(--text-main);
+  line-height: 1.28;
+  word-break: break-word;
+}
+
+.inv-mobile-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.inv-mobile-sku {
+  font-family: monospace;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--ty-primary);
+  background: var(--bg-surface);
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border-rose);
+}
+
+.inv-mobile-meta {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
+.inv-mobile-pricing {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.inv-mobile-price-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.inv-mobile-lbl {
+  font-size: 0.69rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.inv-mobile-bs {
+  font-size: 0.9rem;
+  color: var(--ty-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.inv-mobile-ref,
+.inv-mobile-cost {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.inv-mobile-margin {
+  font-size: 0.78rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.inv-mobile-footer {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-light);
+}
+
+.inv-mobile-stock-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 6px;
+}
+
+.inv-mobile-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.inv-mobile-edit-btn {
+  padding: 6px 11px;
+  font-size: 0.78rem;
+  touch-action: manipulation;
+}
+
+.inv-mobile-del-btn {
+  padding: 6px 9px;
+  font-size: 0.8rem;
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.35);
+  touch-action: manipulation;
+}
+
+/* Mini Modal «Ajustar Stock» (v37.2) */
+.qs-modal-window {
+  max-width: 400px;
+  width: 94%;
+}
+
+.qs-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.qs-prod-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-rose);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+}
+
+.qs-prod-thumb {
+  width: 50px;
+  height: 50px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid var(--border-light);
+  background: #ffffff;
+  flex-shrink: 0;
+}
+
+.qs-prod-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.qs-prod-name {
+  font-weight: 800;
+  font-size: 0.94rem;
+  color: var(--text-main);
+  line-height: 1.25;
+  margin-bottom: 5px;
+  word-break: break-word;
+}
+
+.qs-prod-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qs-current-chip {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(158, 60, 113, 0.12);
+  color: var(--ty-primary-dark);
+}
+
+body.theme-dark .qs-current-chip {
+  background: rgba(203, 91, 149, 0.25);
+  color: #fce7f3;
+}
+
+.qs-stepper-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 6px 0;
+}
+
+.qs-step-btn {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 2px solid var(--border-rose);
+  background: linear-gradient(135deg, #fff5f9, #fce7f3);
+  color: #7c144e;
+  font-size: 1.6rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 3px 10px rgba(158, 60, 113, 0.14);
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.qs-step-btn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #f9d8e9, #f3bdd7);
+  border-color: var(--ty-primary);
+}
+
+.qs-step-btn:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.qs-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+body.theme-dark .qs-step-btn {
+  background: rgba(203, 91, 149, 0.25);
+  color: #fce7f3;
+  border-color: #d585ac;
+}
+
+.qs-input-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  max-width: 140px;
+}
+
+.qs-input-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.qs-qty-input {
+  width: 100%;
+  text-align: center;
+  font-size: 1.65rem;
+  font-weight: 800;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--border-rose);
+  background: var(--bg-subtle);
+  color: var(--text-main);
+  -moz-appearance: textfield;
+}
+
+.qs-qty-input:focus {
+  outline: none;
+  border-color: var(--ty-primary);
+  box-shadow: 0 0 0 3px rgba(203, 91, 149, 0.22);
+}
+
+.qs-quick-deltas {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.qs-delta-chip {
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-light);
+  background: var(--bg-subtle);
+  color: var(--text-main);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  transition: all 0.14s ease;
+}
+
+.qs-delta-chip:hover {
+  border-color: var(--ty-primary);
+  color: var(--ty-primary);
+  background: var(--ty-pink-soft);
+}
+
+.qs-delta-chip.is-zero {
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #b91c1c;
+}
+
+body.theme-dark .qs-delta-chip.is-zero {
+  color: #fca5a5;
+}
+
+.qs-delta-preview {
+  text-align: center;
+  font-size: 0.88rem;
+  font-weight: 800;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-light);
+}
+
+.qs-delta-preview.is-neutral {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.qs-delta-preview.is-up {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #065f46;
+}
+
+.qs-delta-preview.is-down {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #92400e;
+}
+
+body.theme-dark .qs-delta-preview.is-up {
+  color: #86efac;
+}
+
+body.theme-dark .qs-delta-preview.is-down {
+  color: #fde68a;
+}
+
+.qs-modal-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+.qs-modal-actions button {
+  flex: 1;
+  justify-content: center;
+  white-space: nowrap;
+  padding: 10px 12px;
+  font-size: 0.84rem;
+}
+
+/* Toast con botón instantáneo Deshacer (v37.2) */
+.toast-msg.toast-stock-undo {
+  background: linear-gradient(135deg, #471431, #7c144e);
+  border: 1.5px solid #e7c2d3;
+  border-radius: 16px;
+  padding: 11px 14px;
+  max-width: 440px;
+}
+
+.toast-stock-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.toast-stock-text {
+  font-size: 0.84rem;
+  line-height: 1.35;
+  flex: 1 1 160px;
+}
+
+.toast-stock-delta {
+  display: inline-block;
+  background: rgba(255, 255, 255, 0.18);
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-weight: 800;
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
+.btn-toast-undo {
+  background: #ffffff;
+  color: #7c144e;
+  border: none;
+  border-radius: var(--radius-pill);
+  padding: 7px 13px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+
+.btn-toast-undo:hover {
+  filter: brightness(0.95);
+  transform: translateY(-1px);
+}
+
+@media (max-width: 768px) {
+  .inv-desktop-view {
+    display: none;
+  }
+  .inv-mobile-view {
+    display: flex;
+  }
+  .inv-toolbar-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .inv-toolbar-bar .search-micro-box {
+    width: 100%;
+    max-width: none;
+  }
+  .inv-action-buttons {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .inv-stock-lock-btn {
+    grid-column: 1 / -1;
+    width: 100%;
+    padding: 11px 14px;
+    font-size: 0.88rem;
+  }
+  .inv-action-buttons .btn-primary,
+  .inv-action-buttons .btn-secondary {
+    justify-content: center;
+    padding: 9px 10px;
+    font-size: 0.78rem;
+  }
+  #btn-export-inventory-csv {
+    grid-column: 1 / -1;
+  }
+  .inv-stock-step-btn {
+    width: 36px;
+    height: 36px;
+    font-size: 1.15rem;
+  }
+  .inv-stock-val-btn {
+    min-width: 38px;
+    font-size: 1rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .toast-container {
+    left: 12px;
+    right: 12px;
+    bottom: 16px;
+    align-items: stretch;
+  }
+  .toast-msg {
+    max-width: 100%;
+    border-radius: 14px;
+    padding: 11px 14px;
+  }
+}
