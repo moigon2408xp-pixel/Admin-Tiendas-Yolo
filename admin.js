@@ -30,7 +30,8 @@
     salesCustomFrom: '',
     salesCustomTo: '',
     salesSearch: '',
-    financeDatePeriod: 'today'
+    financeDatePeriod: 'today',
+    inventoryQuickStockUnlocked: false
   };
 
   // ============================================================================
@@ -1005,6 +1006,8 @@
   }
 
   function handleLockSession() {
+    state.inventoryQuickStockUnlocked = false;
+    updateInventoryLockUI();
     sessionStorage.removeItem(PIN_SESSION_KEY);
     try { localStorage.removeItem('TY_ADMIN_EDIT_HANDOFF'); } catch (e) {}
     checkAuthentication();
@@ -2546,36 +2549,383 @@
     `;
   }
 
-  // INVENTARIO CON SKU ÚNICO
-  function renderInventoryTable(query = '') {
+  // ============================================================================
+  // INVENTARIO CON SKU ÚNICO + PROTECCIÓN 3 CAPAS ANTI-TOQUES ACCIDENTALES (v37.2)
+  // ============================================================================
+  const invScrollGuard = {
+    lastScrollAt: 0,
+    touchStartX: 0,
+    touchStartY: 0,
+    touchMoved: false,
+    touchEndedWithDragAt: 0,
+    pointerStartX: 0,
+    pointerStartY: 0,
+    pointerMoved: false,
+    pointerEndedWithDragAt: 0,
+    SCROLL_COOLDOWN_MS: 320,
+    DRAG_THRESHOLD_PX: 8,
+    initialized: false
+  };
+
+  function initInventoryScrollGuard() {
+    if (invScrollGuard.initialized) return;
+    invScrollGuard.initialized = true;
+
+    const markScroll = () => {
+      invScrollGuard.lastScrollAt = Date.now();
+    };
+    window.addEventListener('scroll', markScroll, { passive: true, capture: true });
+
+    document.addEventListener('touchstart', (e) => {
+      const t = e.touches && e.touches[0];
+      if (!t) return;
+      invScrollGuard.touchStartX = t.clientX;
+      invScrollGuard.touchStartY = t.clientY;
+      invScrollGuard.touchMoved = false;
+    }, { passive: true });
+
+    document.addEventListener('touchmove', (e) => {
+      const t = e.touches && e.touches[0];
+      if (!t) return;
+      const dx = t.clientX - invScrollGuard.touchStartX;
+      const dy = t.clientY - invScrollGuard.touchStartY;
+      if (Math.hypot(dx, dy) > invScrollGuard.DRAG_THRESHOLD_PX) {
+        invScrollGuard.touchMoved = true;
+        invScrollGuard.touchEndedWithDragAt = Date.now();
+      }
+    }, { passive: true });
+
+    document.addEventListener('touchend', () => {
+      if (invScrollGuard.touchMoved) {
+        invScrollGuard.touchEndedWithDragAt = Date.now();
+        invScrollGuard.touchMoved = false;
+      }
+    }, { passive: true });
+
+    document.addEventListener('touchcancel', () => {
+      if (invScrollGuard.touchMoved) {
+        invScrollGuard.touchEndedWithDragAt = Date.now();
+      }
+      invScrollGuard.touchMoved = false;
+    }, { passive: true });
+
+    document.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse') return;
+      invScrollGuard.pointerStartX = e.clientX;
+      invScrollGuard.pointerStartY = e.clientY;
+      invScrollGuard.pointerMoved = false;
+    }, { passive: true });
+
+    document.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'mouse') return;
+      const dx = e.clientX - invScrollGuard.pointerStartX;
+      const dy = e.clientY - invScrollGuard.pointerStartY;
+      if (Math.hypot(dx, dy) > invScrollGuard.DRAG_THRESHOLD_PX) {
+        invScrollGuard.pointerMoved = true;
+        invScrollGuard.pointerEndedWithDragAt = Date.now();
+      }
+    }, { passive: true });
+
+    document.addEventListener('pointerup', (e) => {
+      if (e.pointerType === 'mouse') return;
+      if (invScrollGuard.pointerMoved) {
+        invScrollGuard.pointerEndedWithDragAt = Date.now();
+        invScrollGuard.pointerMoved = false;
+      }
+    }, { passive: true });
+  }
+
+  function isAccidentalScrollTap() {
+    const now = Date.now();
+    if ((now - invScrollGuard.lastScrollAt) < invScrollGuard.SCROLL_COOLDOWN_MS) return true;
+    if (invScrollGuard.touchMoved || invScrollGuard.pointerMoved) return true;
+    if ((now - invScrollGuard.touchEndedWithDragAt) < invScrollGuard.SCROLL_COOLDOWN_MS) return true;
+    if ((now - invScrollGuard.pointerEndedWithDragAt) < invScrollGuard.SCROLL_COOLDOWN_MS) return true;
+    return false;
+  }
+
+  function updateInventoryLockUI() {
+    const unlocked = !!state.inventoryQuickStockUnlocked;
+    const btn = document.getElementById('btn-toggle-inv-stock-lock');
+    if (btn) {
+      btn.classList.toggle('is-unlocked', unlocked);
+      btn.classList.toggle('is-locked', !unlocked);
+      btn.setAttribute('aria-pressed', unlocked ? 'true' : 'false');
+      const iconEl = btn.querySelector('.inv-lock-icon');
+      const labelEl = btn.querySelector('.inv-lock-label');
+      if (iconEl) iconEl.textContent = unlocked ? '🔓' : '🔒';
+      if (labelEl) labelEl.textContent = unlocked ? 'Ajuste Rápido (+/-)' : 'Stock Protegido';
+      btn.title = unlocked
+        ? 'Ajuste rápido activo. Toca aquí para volver a proteger el stock al desplazarte.'
+        : 'Stock protegido al desplazarte. Toca aquí para activar los botones rápidos +/-.';
+    }
+
+    const banner = document.getElementById('inv-stock-mode-banner');
+    if (banner) {
+      banner.classList.toggle('is-unlocked', unlocked);
+      banner.classList.toggle('is-locked', !unlocked);
+      banner.innerHTML = unlocked
+        ? '🔓 <strong>Ajuste Rápido (+/−) activo:</strong> toca − o + con tranquilidad (protegido contra deslizamientos y con <strong>↩️ Deshacer</strong>). Toca <em>Ajuste Rápido (+/−)</em> arriba al terminar para re-proteger.'
+        : '🔒 <strong>Desplazamiento seguro activo:</strong> los botones rápidos +/− están ocultos para evitar roces al navegar. Toca cualquier cantidad para ajustar ese producto o pulsa <em>Stock Protegido</em> para conteo rápido.';
+    }
+  }
+
+  const quickStockModalState = {
+    prodId: null,
+    prevStock: 0
+  };
+
+  function updateQuickStockDeltaPreview() {
+    const inp = document.getElementById('input-qs-qty');
+    const preview = document.getElementById('qs-delta-preview');
+    const decBtn = document.getElementById('btn-qs-dec');
+    if (!inp || !preview) return;
+
+    const raw = inp.value.trim();
+    const val = raw === '' ? 0 : Math.max(0, Math.floor(Number(raw) || 0));
+    const prev = quickStockModalState.prevStock;
+    const diff = val - prev;
+
+    if (decBtn) decBtn.disabled = val <= 0;
+
+    preview.classList.remove('is-neutral', 'is-up', 'is-down');
+    if (diff === 0) {
+      preview.classList.add('is-neutral');
+      preview.textContent = `Sin cambios (${prev} u.)`;
+    } else if (diff > 0) {
+      preview.classList.add('is-up');
+      preview.textContent = `${prev} → ${val} (+${diff} u.)`;
+    } else {
+      preview.classList.add('is-down');
+      preview.textContent = `${prev} → ${val} (${diff} u.)${val === 0 ? ' · Quedará Agotado' : ''}`;
+    }
+  }
+
+  function openQuickStockModal(prodId) {
+    const prod = state.products.find(p => p.id === prodId);
+    if (!prod) return;
+    const modal = document.getElementById('modal-quick-stock');
+    if (!modal) return;
+
+    const currentStock = Math.max(0, Number(prod.stockActual || 0));
+    quickStockModalState.prodId = prod.id;
+    quickStockModalState.prevStock = currentStock;
+
+    const imgEl = document.getElementById('qs-prod-img');
+    const nameEl = document.getElementById('qs-prod-name');
+    const skuEl = document.getElementById('qs-prod-sku');
+    const curEl = document.getElementById('qs-current-label');
+    const inp = document.getElementById('input-qs-qty');
+
+    if (imgEl) imgEl.src = prod.imagenURL || 'logo-yolo.png';
+    if (nameEl) nameEl.textContent = prod.nombre || 'Producto';
+    if (skuEl) skuEl.textContent = prod.sku || '-';
+    if (curEl) curEl.textContent = `Actual: ${currentStock} u.`;
+    if (inp) inp.value = String(currentStock);
+
+    updateQuickStockDeltaPreview();
+    modal.style.display = 'flex';
+  }
+
+  function showStockUndoToast(prodId, prodName, prevStock, newStock) {
+    const container = document.getElementById('toast-notification-container');
+    if (!container) return;
+
+    // Reemplazar toast previo de stock para mantener la pantalla limpia
+    container.querySelectorAll('.toast-stock-undo').forEach(el => {
+      if (el._dismissTimer) clearTimeout(el._dismissTimer);
+      el.remove();
+    });
+    while (container.children.length >= 2) {
+      container.firstElementChild.remove();
+    }
+
+    const shortName = String(prodName || 'Producto').length > 28
+      ? `${String(prodName).slice(0, 26).trim()}…`
+      : String(prodName || 'Producto');
+
+    const toast = document.createElement('div');
+    toast.className = 'toast-msg success toast-stock-undo';
+    toast.setAttribute('role', 'status');
+    toast.innerHTML = `
+      <div class="toast-stock-body">
+        <span class="toast-stock-text">Stock actualizado: <strong>${escapeHtmlAdmin(shortName)}</strong> <span class="toast-stock-delta">${prevStock} → ${newStock}</span></span>
+        <button type="button" class="btn-toast-undo" data-undo-prod-id="${escapeHtmlAdmin(prodId)}">↩️ Deshacer</button>
+      </div>
+    `;
+    container.appendChild(toast);
+
+    const dismiss = () => {
+      if (toast._dismissed) return;
+      toast._dismissed = true;
+      if (toast._dismissTimer) clearTimeout(toast._dismissTimer);
+      toast.style.opacity = '0';
+      toast.style.transition = 'all 0.25s ease';
+      setTimeout(() => toast.remove(), 260);
+    };
+
+    toast._dismissTimer = setTimeout(dismiss, 5000);
+
+    const undoBtn = toast.querySelector('.btn-toast-undo');
+    if (undoBtn) {
+      undoBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        dismiss();
+        const target = state.products.find(p => p.id === prodId);
+        if (!target) return;
+        target.stockActual = prevStock;
+        saveState();
+        const searchEl = document.getElementById('inv-search-input');
+        renderInventoryTable(searchEl ? searchEl.value : '');
+        const lowEl = document.getElementById('kpi-low-stock-count');
+        if (lowEl) {
+          lowEl.textContent = state.products.filter(p => Number(p.stockActual || 0) <= (p.stockMinimo || 5)).length;
+        }
+        syncWithSheets('update_stock', { productId: target.id, newStock: prevStock }, true);
+        showToast(`↩️ Stock restaurado: ${shortName} (${prevStock} u.)`, 'info');
+      });
+    }
+  }
+
+  function applyInventoryStockChange(prodId, newStockVal, options = {}) {
+    const prod = state.products.find(p => p.id === prodId);
+    if (!prod) return false;
+    const prevStock = Math.max(0, Number(prod.stockActual || 0));
+    const nextStock = Math.max(0, Math.floor(Number(newStockVal) || 0));
+    if (nextStock === prevStock) return false;
+
+    prod.stockActual = nextStock;
+    saveState();
+
+    const activeQuery = (typeof options.query === 'string')
+      ? options.query
+      : ((document.getElementById('inv-search-input') || {}).value || '');
+    renderInventoryTable(activeQuery);
+
+    const lowEl = document.getElementById('kpi-low-stock-count');
+    if (lowEl) {
+      lowEl.textContent = state.products.filter(p => Number(p.stockActual || 0) <= (p.stockMinimo || 5)).length;
+    }
+
+    syncWithSheets('update_stock', { productId: prod.id, newStock: prod.stockActual }, true);
+
+    if (options.showUndo !== false) {
+      showStockUndoToast(prod.id, prod.nombre, prevStock, nextStock);
+    }
+    return true;
+  }
+
+  function bindInventoryRowEvents(rootEl, activeQuery) {
+    if (!rootEl) return;
+
+    rootEl.querySelectorAll('[data-action="open-stock-modal"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (isAccidentalScrollTap()) return;
+        openQuickStockModal(btn.dataset.id);
+      });
+    });
+
+    rootEl.querySelectorAll('[data-action="stock-inc"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (isAccidentalScrollTap()) return;
+        const prod = state.products.find(p => p.id === btn.dataset.id);
+        if (!prod) return;
+        const cur = Math.max(0, Number(prod.stockActual || 0));
+        applyInventoryStockChange(prod.id, cur + 1, { source: 'inline', showUndo: true, query: activeQuery });
+      });
+    });
+
+    rootEl.querySelectorAll('[data-action="stock-dec"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (isAccidentalScrollTap()) return;
+        const prod = state.products.find(p => p.id === btn.dataset.id);
+        if (!prod) return;
+        const cur = Math.max(0, Number(prod.stockActual || 0));
+        if (cur > 0) {
+          applyInventoryStockChange(prod.id, cur - 1, { source: 'inline', showUndo: true, query: activeQuery });
+        }
+      });
+    });
+
+    rootEl.querySelectorAll('[data-action="edit-product"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const prod = state.products.find(p => p.id === btn.dataset.id);
+        if (prod) openProductModal(prod);
+      });
+    });
+
+    rootEl.querySelectorAll('[data-action="delete-product"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        deleteProductFromCloudAdmin(btn.dataset.id, btn, activeQuery);
+      });
+    });
+  }
+
+  function renderInventoryTable(query) {
     const tbody = document.getElementById('inventory-table-body');
-    if (!tbody) return;
+    const mobileCardsEl = document.getElementById('inventory-mobile-cards');
+    if (!tbody && !mobileCardsEl) return;
+
+    updateInventoryLockUI();
+
+    const activeQuery = (typeof query === 'string')
+      ? query
+      : ((document.getElementById('inv-search-input') || {}).value || '');
 
     let filtered = state.products;
-    if (query.trim() !== '') {
-      const q = query.toLowerCase();
-      filtered = filtered.filter(p => 
-        p.nombre.toLowerCase().includes(q) ||
-        p.categoria.toLowerCase().includes(q) ||
-        (p.sku && p.sku.toLowerCase().includes(q))
+    if (activeQuery.trim() !== '') {
+      const q = activeQuery.toLowerCase();
+      filtered = filtered.filter(p =>
+        String(p.nombre || '').toLowerCase().includes(q) ||
+        String(p.categoria || '').toLowerCase().includes(q) ||
+        (p.sku && String(p.sku).toLowerCase().includes(q))
       );
     }
 
-    tbody.innerHTML = filtered.map(prod => {
+    const unlocked = !!state.inventoryQuickStockUnlocked;
+
+    if (filtered.length === 0) {
+      if (tbody) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="10" style="text-align:center; padding:28px 16px; color:var(--text-muted);">
+              No se encontraron insumos${activeQuery.trim() ? ` para "${escapeHtmlAdmin(activeQuery.trim())}"` : ''}.
+            </td>
+          </tr>
+        `;
+      }
+      if (mobileCardsEl) {
+        mobileCardsEl.innerHTML = `
+          <div style="text-align:center; padding:28px 16px; color:var(--text-muted); font-size:0.88rem;">
+            No se encontraron insumos${activeQuery.trim() ? ` para "${escapeHtmlAdmin(activeQuery.trim())}"` : ''}.
+          </div>
+        `;
+      }
+      return;
+    }
+
+    const itemsData = filtered.map(prod => {
       const baseUsd = Number(prod.precioUSD || 0);
       const costUsd = Number(prod.costoUSD || 0);
       const pr = computePublicBcvPrice(baseUsd);
       const marginUSD = baseUsd - costUsd;
       const marginPct = baseUsd > 0 ? ((marginUSD / baseUsd) * 100).toFixed(0) : 0;
-      
+      const stockNum = Math.max(0, Number(prod.stockActual || 0));
+
       let stockColor = '#10b981';
       let stockLabel = 'Normal';
-      if (prod.stockActual <= 0) {
+      let stockStateClass = 'is-ok';
+      let stockShortTag = 'OK';
+      if (stockNum <= 0) {
         stockColor = '#ef4444';
         stockLabel = 'Agotado';
-      } else if (prod.stockActual <= (prod.stockMinimo || 5)) {
+        stockStateClass = 'is-out';
+        stockShortTag = 'Agotado';
+      } else if (stockNum <= (prod.stockMinimo || 5)) {
         stockColor = '#f59e0b';
         stockLabel = 'Stock Bajo';
+        stockStateClass = 'is-low';
+        stockShortTag = 'Bajo';
       }
 
       const marginColor = marginUSD >= 0 ? '#10b981' : '#ef4444';
@@ -2588,88 +2938,126 @@
         tonesCount > 0 ? `🎨 ${tonesCount} ${tonesCount === 1 ? 'tono' : 'tonos'}` : '',
         galCount > 0 ? `📷 +${galCount}` : ''
       ].filter(Boolean).join(' · ');
-      return `
+
+      const safeName = escapeHtmlAdmin(prod.nombre || '');
+      const safeCat = escapeHtmlAdmin(prod.categoria || '');
+      const safeSku = escapeHtmlAdmin(prod.sku || '-');
+
+      const stockControlHtml = unlocked
+        ? `
+          <div class="inv-quick-stepper">
+            <button type="button" class="inv-stock-step-btn is-dec" data-action="stock-dec" data-id="${prod.id}" aria-label="Restar 1 a ${safeName}" ${stockNum <= 0 ? 'disabled' : ''}>−</button>
+            <button type="button" class="inv-stock-val-btn ${stockStateClass}" data-action="open-stock-modal" data-id="${prod.id}" title="Toca para ajustar cantidad exacta">${stockNum}</button>
+            <button type="button" class="inv-stock-step-btn is-inc" data-action="stock-inc" data-id="${prod.id}" aria-label="Sumar 1 a ${safeName}">+</button>
+          </div>
+        `
+        : `
+          <button type="button" class="inv-stock-pill ${stockStateClass}" data-action="open-stock-modal" data-id="${prod.id}" title="Toca para ajustar el stock de ${safeName}">
+            <span class="inv-stock-qty">${stockNum} u.</span>
+            <span class="inv-stock-state-tag">${stockShortTag}</span>
+            <span class="inv-stock-edit-cue" aria-hidden="true">✏️</span>
+          </button>
+        `;
+
+      return {
+        prod,
+        baseUsd,
+        costUsd,
+        pr,
+        marginPct,
+        marginColor,
+        marginSign,
+        marginAbs,
+        stockColor,
+        stockLabel,
+        metaBadges,
+        safeName,
+        safeCat,
+        safeSku,
+        stockControlHtml
+      };
+    });
+
+    if (tbody) {
+      tbody.innerHTML = itemsData.map(item => `
         <tr>
           <td>
             <div style="display:flex; align-items:center; gap:8px;">
-              <img src="${prod.imagenURL || 'logo-yolo.png'}" referrerpolicy="no-referrer" style="width:40px; height:40px; border-radius:8px; object-fit:cover; border:1px solid var(--border-light); flex-shrink:0;" onerror="this.onerror=null; this.src='logo-yolo.png'">
+              <img src="${item.prod.imagenURL || 'logo-yolo.png'}" referrerpolicy="no-referrer" style="width:40px; height:40px; border-radius:8px; object-fit:cover; border:1px solid var(--border-light); flex-shrink:0;" onerror="this.onerror=null; this.src='logo-yolo.png'">
               <div>
-                <strong>${prod.nombre}</strong>
-                <div style="font-size:0.74rem; color:var(--text-muted);">${metaBadges}</div>
+                <strong>${item.safeName}</strong>
+                <div style="font-size:0.74rem; color:var(--text-muted);">${escapeHtmlAdmin(item.metaBadges)}</div>
               </div>
             </div>
           </td>
-          <td>${prod.categoria}</td>
+          <td>${item.safeCat}</td>
           <td style="white-space:nowrap !important;">
             <span class="sku-badge" style="font-family:monospace; font-size:0.84rem; font-weight:700; color:var(--ty-primary); background:var(--bg-subtle); padding:3px 8px; border-radius:4px; border:1px solid var(--border-rose); white-space:nowrap !important; display:inline-block;">
-              ${prod.sku || '-'}
+              ${item.safeSku}
             </span>
           </td>
-          <td style="white-space:nowrap;"><strong>Ref. $${baseUsd.toFixed(2)}</strong></td>
+          <td style="white-space:nowrap;"><strong>Ref. $${item.baseUsd.toFixed(2)}</strong></td>
           <td style="white-space:nowrap;">
-            <strong style="color:var(--ty-primary);">${formatBsVE(pr.bsAmount)}</strong>
-            <div style="font-size:0.72rem; color:var(--text-secondary);">Tasa ${formatBsVE(pr.storeRate)}</div>
+            <strong style="color:var(--ty-primary);">${formatBsVE(item.pr.bsAmount)}</strong>
+            <div style="font-size:0.72rem; color:var(--text-secondary);">Tasa ${formatBsVE(item.pr.storeRate)}</div>
           </td>
-          <td style="white-space:nowrap;">$${costUsd.toFixed(2)}</td>
-          <td style="white-space:nowrap;"><strong style="color:${marginColor};">${marginSign}$${marginAbs} (${marginPct}%)</strong></td>
-          <td>
-            <div style="display:flex; align-items:center; gap:6px;">
-              <button class="btn-micro" data-action="stock-dec" data-id="${prod.id}">-</button>
-              <strong style="font-size:1.05rem;">${prod.stockActual}</strong>
-              <button class="btn-micro" data-action="stock-inc" data-id="${prod.id}">+</button>
-            </div>
-          </td>
-          <td><span style="font-weight:700; color:${stockColor};">● ${stockLabel}</span></td>
+          <td style="white-space:nowrap;">$${item.costUsd.toFixed(2)}</td>
+          <td style="white-space:nowrap;"><strong style="color:${item.marginColor};">${item.marginSign}$${item.marginAbs} (${item.marginPct}%)</strong></td>
+          <td>${item.stockControlHtml}</td>
+          <td><span style="font-weight:700; color:${item.stockColor}; white-space:nowrap;">● ${item.stockLabel}</span></td>
           <td>
             <div style="display:flex; gap:6px;">
-              <button class="btn-secondary" style="padding:4px 8px; font-size:0.75rem;" data-action="edit-product" data-id="${prod.id}">✏️ Editar</button>
-              <button class="btn-secondary" style="padding:4px 8px; font-size:0.75rem; color:#ef4444; border-color:rgba(239,68,68,0.3);" data-action="delete-product" data-id="${prod.id}" title="Eliminar Insumo">🗑️</button>
+              <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.75rem;" data-action="edit-product" data-id="${item.prod.id}">✏️ Editar</button>
+              <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.75rem; color:#ef4444; border-color:rgba(239,68,68,0.3);" data-action="delete-product" data-id="${item.prod.id}" title="Eliminar Insumo">🗑️</button>
             </div>
           </td>
         </tr>
-      `;
-    }).join('');
+      `).join('');
+      bindInventoryRowEvents(tbody, activeQuery);
+    }
 
-    tbody.querySelectorAll('[data-action="stock-inc"]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const prod = state.products.find(p => p.id === btn.dataset.id);
-        if (prod) {
-          prod.stockActual += 1;
-          saveState();
-          renderInventoryTable(query);
-          if (state.config.sheetsApiUrl) {
-            syncWithSheets('update_stock', { productId: prod.id, newStock: prod.stockActual });
-          }
-        }
-      });
-    });
+    if (mobileCardsEl) {
+      mobileCardsEl.innerHTML = itemsData.map(item => `
+        <article class="inv-mobile-card" data-product-id="${item.prod.id}">
+          <div class="inv-mobile-card-top">
+            <img src="${item.prod.imagenURL || 'logo-yolo.png'}" referrerpolicy="no-referrer" class="inv-mobile-thumb" alt="" onerror="this.onerror=null; this.src='logo-yolo.png'">
+            <div class="inv-mobile-info">
+              <div class="inv-mobile-title">${item.safeName}</div>
+              <div class="inv-mobile-sub">
+                <span class="sku-badge inv-mobile-sku">${item.safeSku}</span>
+                <span>${item.safeCat}</span>
+              </div>
+              <div class="inv-mobile-meta">${escapeHtmlAdmin(item.metaBadges)}</div>
+            </div>
+          </div>
 
-    tbody.querySelectorAll('[data-action="stock-dec"]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const prod = state.products.find(p => p.id === btn.dataset.id);
-        if (prod && prod.stockActual > 0) {
-          prod.stockActual -= 1;
-          saveState();
-          renderInventoryTable(query);
-          if (state.config.sheetsApiUrl) {
-            syncWithSheets('update_stock', { productId: prod.id, newStock: prod.stockActual });
-          }
-        }
-      });
-    });
+          <div class="inv-mobile-pricing">
+            <div class="inv-mobile-price-col">
+              <span class="inv-mobile-lbl">Precio Tienda</span>
+              <strong class="inv-mobile-bs">${formatBsVE(item.pr.bsAmount)}</strong>
+              <span class="inv-mobile-ref">Ref. $${item.baseUsd.toFixed(2)}</span>
+            </div>
+            <div class="inv-mobile-price-col">
+              <span class="inv-mobile-lbl">Costo / Margen</span>
+              <span class="inv-mobile-cost">$${item.costUsd.toFixed(2)}</span>
+              <strong class="inv-mobile-margin" style="color:${item.marginColor};">${item.marginSign}$${item.marginAbs} (${item.marginPct}%)</strong>
+            </div>
+          </div>
 
-    tbody.querySelectorAll('[data-action="edit-product"]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const prod = state.products.find(p => p.id === btn.dataset.id);
-        if (prod) openProductModal(prod);
-      });
-    });
-
-    tbody.querySelectorAll('[data-action="delete-product"]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        deleteProductFromCloudAdmin(btn.dataset.id, btn, query);
-      });
-    });
+          <div class="inv-mobile-footer">
+            <div class="inv-mobile-stock-zone">
+              <span class="inv-mobile-lbl">Stock</span>
+              ${item.stockControlHtml}
+            </div>
+            <div class="inv-mobile-actions">
+              <button type="button" class="btn-secondary inv-mobile-edit-btn" data-action="edit-product" data-id="${item.prod.id}">✏️ Editar</button>
+              <button type="button" class="btn-secondary inv-mobile-del-btn" data-action="delete-product" data-id="${item.prod.id}" title="Eliminar Insumo" aria-label="Eliminar ${item.safeName}">🗑️</button>
+            </div>
+          </div>
+        </article>
+      `).join('');
+      bindInventoryRowEvents(mobileCardsEl, activeQuery);
+    }
   }
 
   // Eliminación unificada de insumo verificada en la nube (fila de Inventario + modal de edición)
@@ -6378,6 +6766,80 @@
 
     const invSearch = document.getElementById('inv-search-input');
     if (invSearch) invSearch.addEventListener('input', (e) => renderInventoryTable(e.target.value));
+
+    // Protección 3 capas de stock en Inventario (v37.2)
+    initInventoryScrollGuard();
+
+    const btnToggleInvStockLock = document.getElementById('btn-toggle-inv-stock-lock');
+    if (btnToggleInvStockLock) {
+      btnToggleInvStockLock.addEventListener('click', () => {
+        state.inventoryQuickStockUnlocked = !state.inventoryQuickStockUnlocked;
+        renderInventoryTable();
+        if (state.inventoryQuickStockUnlocked) {
+          showToast('🔓 Ajuste Rápido (+/-) activo. Toca el botón superior al terminar para volver a proteger.', 'info');
+        } else {
+          showToast('🔒 Stock Protegido activo. Desplázate con tranquilidad sin riesgo de roces.', 'success');
+        }
+      });
+    }
+
+    // Mini modal «Ajustar Stock» (v37.2)
+    const qsModal = document.getElementById('modal-quick-stock');
+    const qsQtyInput = document.getElementById('input-qs-qty');
+    const btnQsDec = document.getElementById('btn-qs-dec');
+    const btnQsInc = document.getElementById('btn-qs-inc');
+    const btnQsZero = document.getElementById('btn-qs-zero');
+    const btnQsSave = document.getElementById('btn-qs-save');
+
+    const stepQsInput = (delta) => {
+      if (!qsQtyInput) return;
+      const cur = Math.max(0, Math.floor(Number(qsQtyInput.value) || 0));
+      qsQtyInput.value = String(Math.max(0, cur + delta));
+      updateQuickStockDeltaPreview();
+    };
+
+    const saveQuickStockModal = () => {
+      if (!qsQtyInput || !quickStockModalState.prodId) return;
+      const raw = qsQtyInput.value.trim();
+      const nextVal = raw === '' ? 0 : Math.max(0, Math.floor(Number(raw) || 0));
+      const prodId = quickStockModalState.prodId;
+      if (qsModal) qsModal.style.display = 'none';
+      quickStockModalState.prodId = null;
+      applyInventoryStockChange(prodId, nextVal, { source: 'modal', showUndo: true });
+    };
+
+    if (btnQsDec) btnQsDec.addEventListener('click', () => stepQsInput(-1));
+    if (btnQsInc) btnQsInc.addEventListener('click', () => stepQsInput(1));
+    if (btnQsZero) {
+      btnQsZero.addEventListener('click', () => {
+        if (!qsQtyInput) return;
+        qsQtyInput.value = '0';
+        updateQuickStockDeltaPreview();
+      });
+    }
+    if (qsModal) {
+      qsModal.querySelectorAll('[data-qs-delta]').forEach(chip => {
+        chip.addEventListener('click', () => {
+          const d = Number(chip.dataset.qsDelta || 0);
+          if (d) stepQsInput(d);
+        });
+      });
+      qsModal.addEventListener('click', (e) => {
+        if (e.target === qsModal) qsModal.style.display = 'none';
+      });
+    }
+    if (qsQtyInput) {
+      qsQtyInput.addEventListener('input', updateQuickStockDeltaPreview);
+      qsQtyInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          saveQuickStockModal();
+        } else if (e.key === 'Escape' && qsModal) {
+          qsModal.style.display = 'none';
+        }
+      });
+    }
+    if (btnQsSave) btnQsSave.addEventListener('click', saveQuickStockModal);
 
     const clientSearch = document.getElementById('clients-search-input');
     if (clientSearch) clientSearch.addEventListener('input', (e) => renderClientsGrid(e.target.value));
