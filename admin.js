@@ -11,6 +11,8 @@
 
   const STORAGE_KEY = 'TIENDAS_YOLO_DATA_V2';
   const PIN_SESSION_KEY = 'TY_ADMIN_AUTH';
+  const AUTH_TOKEN_KEY = 'TY_ADMIN_AUTH_TOKEN';
+  const USER_ROLE_KEY = 'TY_ADMIN_USER_ROLE';
   const DEFAULT_SHEETS_URL = "https://script.google.com/macros/s/AKfycby7q4Lyy_RF3qFjW2jdzKVqKQHODW2tMTBEBbG4EcFXosdrzE_iOCxeodVWYis0_-1QCQ/exec";
   const PUBLIC_STORE_URL = "https://moigon2408xp-pixel.github.io/Tiendas-Yolo/";
   const BCV_API_URL = "https://ve.dolarapi.com/v1/dolares/oficial";
@@ -31,7 +33,10 @@
     salesCustomTo: '',
     salesSearch: '',
     financeDatePeriod: 'today',
-    inventoryQuickStockUnlocked: false
+    inventoryQuickStockUnlocked: false,
+    inventoryCriticalOnly: false,
+    dashboardCriticalExpanded: false,
+    dashboardValuationCatsExpanded: false
   };
 
   // ============================================================================
@@ -120,6 +125,26 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function formatUsdAdmin(val, showPlus = false) {
+    const n = Number(val || 0);
+    const safe = isNaN(n) ? 0 : n;
+    const sign = safe < 0 ? '-' : (showPlus && safe > 0 ? '+' : '');
+    return `${sign}$${Math.abs(safe).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  function sanitizeUrlAdmin(url, fallback = 'logo-yolo.png') {
+    const s = String(url || '').trim();
+    if (!s) return fallback;
+    const lower = s.toLowerCase();
+    if (lower.startsWith('javascript:') || lower.startsWith('vbscript:') || lower.startsWith('data:text/html')) {
+      return fallback;
+    }
+    if (/^(https?:\/\/|data:image\/(png|jpeg|jpg|webp|gif);base64,|[\w./-]+\.(png|jpe?g|webp|gif|svg)(\?.*)?$)/i.test(s)) {
+      return escapeHtmlAdmin(s);
+    }
+    return fallback;
   }
 
   // ============================================================================
@@ -269,10 +294,14 @@
           link.id = 'ty-leaflet-css';
           link.rel = 'stylesheet';
           link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+          link.integrity = 'sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H';
+          link.crossOrigin = 'anonymous';
           document.head.appendChild(link);
         }
         const script = document.createElement('script');
         script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+        script.integrity = 'sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH';
+        script.crossOrigin = 'anonymous';
         script.async = true;
         const timer = setTimeout(() => resolve(false), 4500);
         script.onload = () => { clearTimeout(timer); resolve(!!(window.L && typeof window.L.map === 'function')); };
@@ -817,91 +846,28 @@
 
 
   // ============================================================================
-  // SEGURIDAD & MULTI-USUARIO CON PIN INDIVIDUAL CIFRADO (SHA-256 EN LA NUBE)
+  // SEGURIDAD & MULTI-USUARIO SERVER-SIDE (PBKDF2-SHA256 + TOKEN HMAC-SHA256)
+  // Cero PINs default ni validación local en el navegador (v38.0 Security Hardened)
   // ============================================================================
   const ADMIN_USERS = {
     carlos: {
       id: 'carlos',
       name: '👑 Carlos Morillo (Dueño / Fundador)',
-      role: 'Dirección General & Propietario',
-      pin: '1234'
+      role: 'Dirección General & Propietario'
     },
     iyasely: {
       id: 'iyasely',
       name: '👑 Iyasely Beltran (Dueña / Fundadora)',
-      role: 'Dirección General & Propietaria',
-      pin: '1234'
+      role: 'Dirección General & Propietaria'
     },
     moises: {
       id: 'moises',
       name: '👤 Moisés González (Soporte Técnico & Dev)',
-      role: 'Administrador de Sistemas & Dev',
-      pin: '2026'
+      role: 'Administrador de Sistemas & Dev'
     }
   };
   // Compatibilidad con sesiones previas
   ADMIN_USERS.yaceli = ADMIN_USERS.iyasely;
-
-  function sha256HexAdmin(str) {
-    const utf8 = unescape(encodeURIComponent(String(str)));
-    const rightRotate = (v, amt) => (v >>> amt) | (v << (32 - amt));
-    const maxWord = Math.pow(2, 32);
-    const words = [];
-    const bitLen = utf8.length * 8;
-    const hash = sha256HexAdmin._h || (sha256HexAdmin._h = []);
-    const k = sha256HexAdmin._k || (sha256HexAdmin._k = []);
-    if (hash.length === 0) {
-      let primeCounter = 0;
-      const isComp = {};
-      for (let cand = 2; primeCounter < 64; cand++) {
-        if (!isComp[cand]) {
-          for (let i = 0; i < 313; i += cand) isComp[i] = cand;
-          if (primeCounter < 8) hash[primeCounter] = (Math.pow(cand, 0.5) * maxWord) | 0;
-          k[primeCounter++] = (Math.pow(cand, 1 / 3) * maxWord) | 0;
-        }
-      }
-    }
-    const h = hash.slice(0);
-    let padStr = utf8 + '\x80';
-    while ((padStr.length % 64) !== 56) padStr += '\x00';
-    for (let i = 0; i < padStr.length; i++) {
-      words[i >> 2] |= padStr.charCodeAt(i) << ((3 - (i % 4)) * 8);
-    }
-    words[words.length] = (bitLen / maxWord) | 0;
-    words[words.length] = bitLen | 0;
-    for (let j = 0; j < words.length;) {
-      const w = words.slice(j, j += 16);
-      const oldH = h.slice(0);
-      for (let i = 0; i < 64; i++) {
-        const w15 = w[i - 15], w2 = w[i - 2];
-        const a = h[0], e = h[4];
-        const t1 = h[7]
-          + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25))
-          + ((e & h[5]) ^ ((~e) & h[6]))
-          + k[i]
-          + (w[i] = (i < 16) ? w[i] : (
-            w[i - 16]
-            + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3))
-            + w[i - 7]
-            + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))
-          ) | 0);
-        const t2 = (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22))
-          + ((a & h[1]) ^ (a & h[2]) ^ (h[1] & h[2]));
-        h.unshift((t1 + t2) | 0);
-        h[4] = (h[4] + t1) | 0;
-        h.pop();
-      }
-      for (let i = 0; i < 8; i++) h[i] = (h[i] + oldH[i]) | 0;
-    }
-    let out = '';
-    for (let i = 0; i < 8; i++) {
-      for (let j = 3; j >= 0; j--) {
-        const b = (h[i] >> (j * 8)) & 255;
-        out += (b < 16 ? '0' : '') + b.toString(16);
-      }
-    }
-    return out;
-  }
 
   function normalizePinUserIdAdmin(uid) {
     const k = String(uid || 'carlos').toLowerCase().trim();
@@ -909,24 +875,37 @@
     return (k === 'carlos' || k === 'iyasely' || k === 'moises') ? k : 'carlos';
   }
 
-  function hashUserPinAdmin(userId, rawPin) {
-    const uid = normalizePinUserIdAdmin(userId);
-    return 'sha256:' + sha256HexAdmin(`TY_YOLO_PIN_V23:${uid}:${String(rawPin || '').trim()}`);
+  function getAdminAuthToken() {
+    try {
+      return String(sessionStorage.getItem(AUTH_TOKEN_KEY) || '').trim();
+    } catch (e) {
+      return '';
+    }
   }
 
-  function verifyUserPinAdmin(userId, enteredPin) {
-    const uid = normalizePinUserIdAdmin(userId);
-    const cleanPin = String(enteredPin || '').trim();
-    if (!cleanPin) return false;
-    const hashes = (state.config && state.config.userPinHashes && typeof state.config.userPinHashes === 'object')
-      ? state.config.userPinHashes
-      : {};
-    // Si este usuario ya personalizó su PIN, SOLO vale su hash actual (nunca 1234 ni 2026)
-    if (hashes[uid]) {
-      return hashUserPinAdmin(uid, cleanPin) === hashes[uid];
+  function hasValidAdminSession() {
+    try {
+      return sessionStorage.getItem(PIN_SESSION_KEY) === 'true' && getAdminAuthToken().length > 20;
+    } catch (e) {
+      return false;
     }
-    const userObj = ADMIN_USERS[uid] || ADMIN_USERS.carlos;
-    return cleanPin === userObj.pin;
+  }
+
+  function setAdminAuthSession(token, userObj) {
+    const uid = normalizePinUserIdAdmin(userObj && userObj.id);
+    sessionStorage.setItem(AUTH_TOKEN_KEY, String(token || '').trim());
+    sessionStorage.setItem(PIN_SESSION_KEY, 'true');
+    sessionStorage.setItem('TY_ADMIN_ACTIVE_USER', uid);
+    sessionStorage.setItem(USER_ROLE_KEY, String((userObj && userObj.role) || 'admin'));
+  }
+
+  function clearAdminAuthSession() {
+    try {
+      sessionStorage.removeItem(PIN_SESSION_KEY);
+      sessionStorage.removeItem(AUTH_TOKEN_KEY);
+      sessionStorage.removeItem(USER_ROLE_KEY);
+      localStorage.removeItem('TY_ADMIN_EDIT_HANDOFF');
+    } catch (e) {}
   }
 
   function syncGalleriesFallbackAdmin() {
@@ -942,7 +921,7 @@
   }
 
   function checkAuthentication() {
-    const isAuth = sessionStorage.getItem(PIN_SESSION_KEY);
+    const isAuth = hasValidAdminSession();
     const pinModal = document.getElementById('pin-lock-modal');
     if (!pinModal) return;
 
@@ -952,7 +931,7 @@
       profileNameEl.textContent = ADMIN_USERS[activeUserId].name;
     }
 
-    if (isAuth === 'true') {
+    if (isAuth) {
       pinModal.style.display = 'none';
     } else {
       pinModal.style.display = 'flex';
@@ -979,38 +958,60 @@
       return;
     }
 
-    let valid = verifyUserPinAdmin(selectedUserId, enteredPin);
-    if (!valid && state.config.sheetsApiUrl) {
-      // Consultar una vez en la nube por si el PIN se cambió recientemente en otro dispositivo
-      if (unlockBtn) { unlockBtn.disabled = true; unlockBtn.textContent = '⏳ Verificando PIN...'; }
-      try { await syncCatalogFromCloudAdmin(true); } catch (e) {}
-      valid = verifyUserPinAdmin(selectedUserId, enteredPin);
-      if (unlockBtn) { unlockBtn.disabled = false; unlockBtn.textContent = '🔓 Ingresar al Sistema'; }
+    if (unlockBtn) {
+      unlockBtn.disabled = true;
+      unlockBtn.textContent = '⏳ Verificando credenciales...';
     }
 
-    if (valid) {
-      sessionStorage.setItem(PIN_SESSION_KEY, 'true');
-      sessionStorage.setItem('TY_ADMIN_ACTIVE_USER', selectedUserId);
+    const res = await syncWithSheets('auth_login', {
+      userId: selectedUserId,
+      pin: enteredPin
+    }, true);
+
+    if (unlockBtn) {
+      unlockBtn.disabled = false;
+      unlockBtn.textContent = '🔓 Ingresar al Sistema';
+    }
+
+    if (res && res.success && res.data && res.data.authToken) {
+      const serverUser = res.data.user || { id: selectedUserId, name: userObj.name, role: 'admin' };
+      setAdminAuthSession(res.data.authToken, serverUser);
       const profileNameEl = document.getElementById('admin-profile-name');
-      if (profileNameEl) profileNameEl.textContent = userObj.name;
+      if (profileNameEl) profileNameEl.textContent = (ADMIN_USERS[serverUser.id] && ADMIN_USERS[serverUser.id].name) || serverUser.name || userObj.name;
       document.getElementById('pin-lock-modal').style.display = 'none';
+      if (input) input.value = '';
       showToast(`¡Bienvenido, ${userObj.name}!`, "success");
       renderAllAdminModules();
+      syncCatalogFromCloudAdmin(true).catch(() => {});
+      return;
+    }
+
+    if (res && (res.code === 'RATE_LIMITED' || res.status === 429)) {
+      showToast(`🛡️ ${res.error || 'Demasiados intentos fallidos. Espera unos minutos antes de reintentar.'}`, "error");
+    } else if (res && res.offline) {
+      showToast('📡 Sin conexión con el servidor de autenticación. Verifica tu internet e intenta de nuevo.', "error");
     } else {
-      showToast(`PIN incorrecto para ${userObj.name}.`, "error");
-      if (input) {
-        input.value = '';
-        input.focus();
-      }
+      showToast(`❌ ${(res && res.error) || `PIN incorrecto para ${userObj.name}.`}`, "error");
+    }
+    if (input) {
+      input.value = '';
+      input.focus();
     }
   }
 
-  function handleLockSession() {
+  let _lastAuthExpiredToastAt = 0;
+  function handleLockSession(showSessionNotice = false) {
     state.inventoryQuickStockUnlocked = false;
     updateInventoryLockUI();
-    sessionStorage.removeItem(PIN_SESSION_KEY);
-    try { localStorage.removeItem('TY_ADMIN_EDIT_HANDOFF'); } catch (e) {}
+    clearAdminAuthSession();
     checkAuthentication();
+    if (showSessionNotice) {
+      const now = Date.now();
+      if (now - _lastAuthExpiredToastAt > 4000) {
+        _lastAuthExpiredToastAt = now;
+        showToast('🔒 Tu sesión requiere verificación. Ingresa tu PIN para continuar.', 'info');
+      }
+    }
   }
 
   // ============================================================================
@@ -1040,13 +1041,12 @@
       console.error("Error al cargar datos en admin:", e);
     }
 
-    // Configuración por defecto permanente
+    // Configuración por defecto permanente (sin PINs hardcoded en cliente)
     if (!state.config.sheetsApiUrl || state.config.sheetsApiUrl.trim() === '') {
       state.config.sheetsApiUrl = DEFAULT_SHEETS_URL;
     }
-    if (!state.config.adminPin) {
-      state.config.adminPin = '2026';
-    }
+    delete state.config.adminPin;
+    delete state.config.userPinHashes;
     if (!state.config.rateBCV) {
       state.config.rateBCV = 939.56;
     }
@@ -1212,6 +1212,13 @@
       activo: String(r.Activo || r.activo || 'SI').trim(),
       imagenURL: img
     };
+    const rawOffer = Number(
+      r.Precio_Oferta_USD !== undefined ? r.Precio_Oferta_USD :
+      (r.Precio_Promo_USD !== undefined ? r.Precio_Promo_USD :
+      (r.precioOfertaUSD !== undefined ? r.precioOfertaUSD :
+      (r.precioOferta !== undefined ? r.precioOferta : (r.precioPromo || 0))))
+    );
+    if (!isNaN(rawOffer) && rawOffer > 0) obj.precioOfertaUSD = rawOffer;
     if (colores.length > 0) obj.colores = colores;
     if (galeria.length > 0) obj.galeria = galeria;
     return obj;
@@ -1449,6 +1456,9 @@
   }
 
   async function syncCatalogFromCloudAdmin(silent = true) {
+    if (!hasValidAdminSession()) {
+      return false;
+    }
     const res = await syncWithSheets('get_all_data');
     if (res && res.success && res.data && Number(res.data.storageVersion || 0) >= 2) {
       if (Array.isArray(res.data.inventario) && res.data.inventario.length > 0) {
@@ -1484,14 +1494,11 @@
         if (Number(cc.rateBCVEuro) > 0 && !state.config.rateBCVEuro) state.config.rateBCVEuro = Number(cc.rateBCVEuro);
         if (Number(cc.rateBinance) > 0 && !state.config.rateBinance) state.config.rateBinance = Number(cc.rateBinance);
         if (cc.whatsappNumber) state.config.whatsappNumber = String(cc.whatsappNumber);
-        if (cc.USER_PIN_HASHES_JSON) {
-          try {
-            const parsedHashes = JSON.parse(String(cc.USER_PIN_HASHES_JSON));
-            if (parsedHashes && typeof parsedHashes === 'object') {
-              state.config.userPinHashes = parsedHashes;
-            }
-          } catch (e) {}
+        if (res.data.pinStatus && typeof res.data.pinStatus === 'object') {
+          state.config.pinStatus = res.data.pinStatus;
         }
+        delete state.config.adminPin;
+        delete state.config.userPinHashes;
         if (cc.CUSTOM_CATEGORIES_JSON) {
           try {
             const parsedCats = JSON.parse(String(cc.CUSTOM_CATEGORIES_JSON));
@@ -1538,30 +1545,58 @@
     }
 
     try {
+      const reqBody = {
+        action: action,
+        data: payload || {}
+      };
+      if (action !== 'auth_login') {
+        const token = getAdminAuthToken();
+        if (token) reqBody.authToken = token;
+      }
       const requestOptions = {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({
-          action: action,
-          data: payload || {}
-        })
+        body: JSON.stringify(reqBody)
       };
 
       const res = await fetch(apiUrl, requestOptions);
       const json = await res.json();
       state.isSyncing = false;
 
-      if (json.success) {
-        if (!silent && action !== 'get_all_data' && action !== 'upload_photo') {
+      if (json && json.success) {
+        if (!silent && action !== 'get_all_data' && action !== 'upload_photo' && action !== 'auth_login') {
           showToast("¡Sincronizado con la nube exitosamente!", "success");
         }
         return { success: true, data: json.data };
-      } else {
-        if (!silent && action !== 'get_all_data') {
-          showToast("Respuesta de Sheets: " + (json.error || "Operación procesada"), "info");
-        }
-        return { success: false, error: json.error };
       }
+
+      if (json && (json.code === 'AUTH_REQUIRED' || json.status === 401) && action !== 'auth_login') {
+        handleLockSession(true);
+        return { success: false, code: 'AUTH_REQUIRED', status: 401, error: json.error || 'Sesión expirada.' };
+      }
+      if (json && (json.code === 'RATE_LIMITED' || json.status === 429)) {
+        return {
+          success: false,
+          code: 'RATE_LIMITED',
+          status: 429,
+          retryAfterSec: json.retryAfterSec,
+          error: json.error || 'Demasiados intentos fallidos.'
+        };
+      }
+      if (json && (json.code === 'FORBIDDEN' || json.status === 403)) {
+        if (!silent) showToast('🚫 ' + (json.error || 'Sin permisos para esta operación.'), 'error');
+        return { success: false, code: 'FORBIDDEN', status: 403, error: json.error || 'Sin permisos.' };
+      }
+
+      if (!silent && action !== 'get_all_data' && action !== 'auth_login') {
+        showToast("Respuesta de Sheets: " + ((json && json.error) || "Operación procesada"), "info");
+      }
+      return {
+        success: false,
+        code: (json && json.code) || 'ERROR',
+        status: (json && json.status) || 400,
+        error: (json && json.error) || 'Error desconocido'
+      };
     } catch (err) {
       state.isSyncing = false;
       console.warn("Sync Sheets (fallback offline):", err);
@@ -1590,10 +1625,14 @@
     return st === 'cancelado' || st === 'anulada' || st === 'anulado' || !!o.anulada;
   }
 
+  function isOrderPending(o) {
+    const st = String(o && o.estado || '').toLowerCase().trim();
+    return st === 'pendiente' || st.startsWith('pendiente ');
+  }
+
   function isSaleEffective(o) {
     if (!o || isSaleVoided(o)) return false;
-    const st = String(o.estado || '').toLowerCase();
-    return st !== 'pendiente';
+    return !isOrderPending(o);
   }
 
   function isFinanceLinkedToOrder(f, orderId) {
@@ -1809,7 +1848,7 @@
 
     const activeOrders = (state.orders || []).filter(o => !isSaleVoided(o) && o.estado !== 'Entregado').length;
     const deliveredOrders = effectiveSales.length;
-    const lowStockCount = state.products.filter(p => p.stockActual <= (p.stockMinimo || 5)).length;
+    const lowStockCount = getCriticalStockProducts().length;
 
     // Actualizar KPIs del Dashboard
     const salesUsdEl = document.getElementById('kpi-total-sales-usd');
@@ -1828,6 +1867,9 @@
     const lowStockEl = document.getElementById('kpi-low-stock-count');
     if (lowStockEl) lowStockEl.textContent = lowStockCount;
 
+    // Stock Crítico desplegable + Valoración del Inventario Existente (v38.1)
+    renderDashboardInventoryInsights();
+
     // Balances de Cajas y Cuentas
     renderAccountsBalance();
 
@@ -1836,6 +1878,463 @@
 
     // Barra visual de finanzas
     renderFinanceBars(totalSalesUSD, totalCosts, totalExpenses);
+  }
+
+  // ============================================================================
+  // INSIGHTS DE INVENTARIO (v38.1): VALORACIÓN EXISTENTE + STOCK CRÍTICO INTERACTIVO
+  // ============================================================================
+  function getProductStockMin(prod) {
+    const min = Number(prod && prod.stockMinimo);
+    return (!isNaN(min) && min > 0) ? min : 5;
+  }
+
+  function getProductStockQty(prod) {
+    const qty = Number(prod && prod.stockActual);
+    return (!isNaN(qty) && qty > 0) ? qty : 0;
+  }
+
+  function isProductCriticalStock(prod) {
+    if (!prod) return false;
+    return getProductStockQty(prod) <= getProductStockMin(prod);
+  }
+
+  function getProductEffectiveSalePriceUSD(prod) {
+    if (!prod) return { unitPriceUSD: 0, basePriceUSD: 0, isOffer: false };
+    const basePrice = Math.max(0, Number(prod.precioUSD || 0) || 0);
+    const rawOffer = Number(
+      prod.precioOfertaUSD !== undefined ? prod.precioOfertaUSD :
+      (prod.precioOferta !== undefined ? prod.precioOferta :
+      (prod.precioPromoUSD !== undefined ? prod.precioPromoUSD :
+      (prod.precioPromo !== undefined ? prod.precioPromo :
+      (prod.Precio_Oferta_USD !== undefined ? prod.Precio_Oferta_USD :
+      (prod.Precio_Promo_USD !== undefined ? prod.Precio_Promo_USD : 0)))))
+    ) || 0;
+    const isOffer = rawOffer > 0 && (basePrice <= 0 || rawOffer < basePrice);
+    const unitPriceUSD = isOffer ? rawOffer : basePrice;
+    return { unitPriceUSD, basePriceUSD: basePrice, isOffer };
+  }
+
+  function getCriticalStockProducts(productsList = state.products) {
+    const list = Array.isArray(productsList) ? productsList : [];
+    return list
+      .filter(isProductCriticalStock)
+      .sort((a, b) => {
+        const sa = getProductStockQty(a);
+        const sb = getProductStockQty(b);
+        // Agotados (0) primero, luego menor stock ascendente
+        if (sa !== sb) return sa - sb;
+        // Desempate: mayor stock mínimo primero (más urgente), luego orden alfabético
+        const ma = getProductStockMin(a);
+        const mb = getProductStockMin(b);
+        if (ma !== mb) return mb - ma;
+        return String(a.nombre || '').localeCompare(String(b.nombre || ''), 'es');
+      });
+  }
+
+  function computeInventoryValuation(productsList = state.products, storeRate = getActiveStoreRate()) {
+    const list = Array.isArray(productsList) ? productsList : [];
+    const safeRate = Number(storeRate || 0) > 0 ? Number(storeRate) : getActiveStoreRate();
+    let inStockProductsCount = 0;
+    let outOfStockProductsCount = 0;
+    let totalUnits = 0;
+    let investedUSD = 0;
+    let capitalizedUSD = 0;
+    let missingCostCount = 0;
+    let missingCostUnits = 0;
+    let offerProductsCount = 0;
+    const catMap = new Map();
+
+    list.forEach(p => {
+      if (!p) return;
+      const stock = getProductStockQty(p);
+      if (stock <= 0) {
+        outOfStockProductsCount += 1;
+        return;
+      }
+
+      const costUnit = Math.max(0, Number(p.costoUSD || 0) || 0);
+      const effSale = getProductEffectiveSalePriceUSD(p);
+      const lineInvested = stock * costUnit;
+      const lineCapitalized = stock * effSale.unitPriceUSD;
+
+      inStockProductsCount += 1;
+      totalUnits += stock;
+      investedUSD += lineInvested;
+      capitalizedUSD += lineCapitalized;
+
+      if (costUnit <= 0) {
+        missingCostCount += 1;
+        missingCostUnits += stock;
+      }
+      if (effSale.isOffer) {
+        offerProductsCount += 1;
+      }
+
+      const catName = String(p.categoria || 'Otros').trim() || 'Otros';
+      if (!catMap.has(catName)) {
+        catMap.set(catName, {
+          categoria: catName,
+          units: 0,
+          productsCount: 0,
+          investedUSD: 0,
+          capitalizedUSD: 0,
+          missingCostCount: 0
+        });
+      }
+      const bucket = catMap.get(catName);
+      bucket.units += stock;
+      bucket.productsCount += 1;
+      bucket.investedUSD += lineInvested;
+      bucket.capitalizedUSD += lineCapitalized;
+      if (costUnit <= 0) bucket.missingCostCount += 1;
+    });
+
+    investedUSD = Math.round(investedUSD * 100) / 100;
+    capitalizedUSD = Math.round(capitalizedUSD * 100) / 100;
+    const projectedProfitUSD = Math.round((capitalizedUSD - investedUSD) * 100) / 100;
+    const projectedMarginPct = capitalizedUSD > 0 ? ((projectedProfitUSD / capitalizedUSD) * 100) : 0;
+
+    const categories = Array.from(catMap.values())
+      .map(c => {
+        const inv = Math.round(c.investedUSD * 100) / 100;
+        const cap = Math.round(c.capitalizedUSD * 100) / 100;
+        const prof = Math.round((cap - inv) * 100) / 100;
+        const marginPct = cap > 0 ? ((prof / cap) * 100) : 0;
+        const sharePct = capitalizedUSD > 0 ? ((cap / capitalizedUSD) * 100) : 0;
+        return {
+          categoria: c.categoria,
+          units: c.units,
+          productsCount: c.productsCount,
+          investedUSD: inv,
+          investedBs: Math.round(inv * safeRate * 100) / 100,
+          capitalizedUSD: cap,
+          capitalizedBs: Math.round(cap * safeRate * 100) / 100,
+          profitUSD: prof,
+          marginPct,
+          sharePct,
+          missingCostCount: c.missingCostCount
+        };
+      })
+      .sort((a, b) => {
+        if (b.capitalizedUSD !== a.capitalizedUSD) return b.capitalizedUSD - a.capitalizedUSD;
+        return b.units - a.units;
+      });
+
+    return {
+      storeRate: safeRate,
+      totalProducts: list.length,
+      inStockProductsCount,
+      outOfStockProductsCount,
+      totalUnits,
+      investedUSD,
+      investedBs: Math.round(investedUSD * safeRate * 100) / 100,
+      capitalizedUSD,
+      capitalizedBs: Math.round(capitalizedUSD * safeRate * 100) / 100,
+      projectedProfitUSD,
+      projectedProfitBs: Math.round(projectedProfitUSD * safeRate * 100) / 100,
+      projectedMarginPct,
+      missingCostCount,
+      missingCostUnits,
+      offerProductsCount,
+      categories
+    };
+  }
+
+  function renderInventoryValuationPanel() {
+    const panel = document.getElementById('dashboard-inventory-valuation-panel');
+    if (!panel) return;
+
+    const val = computeInventoryValuation(state.products, getActiveStoreRate());
+
+    const sumEl = document.getElementById('inv-val-stock-summary');
+    if (sumEl) {
+      const unitsLbl = val.totalUnits === 1 ? 'ud' : 'uds';
+      const artLbl = val.inStockProductsCount === 1 ? 'artículo con disponibilidad' : 'artículos con disponibilidad';
+      sumEl.textContent = `${val.totalUnits.toLocaleString('es-VE')} ${unitsLbl} en ${val.inStockProductsCount} ${artLbl}`;
+    }
+
+    const rateTag = document.getElementById('inv-val-rate-tag');
+    if (rateTag) rateTag.textContent = `Tasa Tienda: ${formatBsVE(val.storeRate)}`;
+
+    const invUsdEl = document.getElementById('inv-val-invested-usd');
+    const invBsEl = document.getElementById('inv-val-invested-bs');
+    if (invUsdEl) invUsdEl.textContent = formatUsdAdmin(val.investedUSD);
+    if (invBsEl) invBsEl.textContent = formatBsVE(val.investedBs);
+
+    const capUsdEl = document.getElementById('inv-val-capitalized-usd');
+    const capBsEl = document.getElementById('inv-val-capitalized-bs');
+    const capFootEl = document.getElementById('inv-val-capitalized-foot');
+    if (capUsdEl) capUsdEl.textContent = formatUsdAdmin(val.capitalizedUSD);
+    if (capBsEl) capBsEl.textContent = formatBsVE(val.capitalizedBs);
+    if (capFootEl) {
+      capFootEl.textContent = val.offerProductsCount > 0
+        ? `Precio efectivo vigente (incluye ${val.offerProductsCount} en oferta)`
+        : 'Precio de venta vigente en catálogo';
+    }
+
+    const profUsdEl = document.getElementById('inv-val-profit-usd');
+    const profBsEl = document.getElementById('inv-val-profit-bs');
+    const marginPillEl = document.getElementById('inv-val-margin-pill');
+    if (profUsdEl) {
+      profUsdEl.textContent = formatUsdAdmin(val.projectedProfitUSD, val.projectedProfitUSD > 0);
+      profUsdEl.classList.toggle('is-negative', val.projectedProfitUSD < 0);
+    }
+    if (profBsEl) profBsEl.textContent = formatBsVE(val.projectedProfitBs);
+    if (marginPillEl) {
+      marginPillEl.textContent = `Margen: ${val.projectedMarginPct.toFixed(1)}%`;
+      marginPillEl.classList.toggle('is-negative', val.projectedProfitUSD < 0);
+    }
+
+    const missingEl = document.getElementById('inv-val-missing-cost-alert');
+    if (missingEl) {
+      if (val.missingCostCount > 0) {
+        const artTxt = val.missingCostCount === 1
+          ? '1 artículo con stock no tiene costo unitario cargado'
+          : `${val.missingCostCount} artículos con stock no tienen costo unitario cargado`;
+        const udsTxt = val.missingCostUnits === 1 ? '1 ud' : `${val.missingCostUnits} uds`;
+        missingEl.style.display = 'flex';
+        missingEl.innerHTML = `<span aria-hidden="true">⚠️</span><span><strong>${escapeHtmlAdmin(artTxt)}</strong> (${escapeHtmlAdmin(udsTxt)}). El capital invertido refleja únicamente los artículos con costo registrado.</span>`;
+      } else {
+        missingEl.style.display = 'none';
+        missingEl.innerHTML = '';
+      }
+    }
+
+    const catToggleBtn = document.getElementById('btn-toggle-inv-val-categories');
+    const catToggleLbl = document.getElementById('inv-val-cat-toggle-label');
+    const catBody = document.getElementById('inv-val-categories-body');
+    const catCount = val.categories.length;
+    const expanded = !!state.dashboardValuationCatsExpanded;
+
+    if (catToggleLbl) {
+      const catNoun = catCount === 1 ? 'categoría' : 'categorías';
+      catToggleLbl.textContent = expanded
+        ? `📊 Ocultar desglose por categoría (${catCount} ${catNoun})`
+        : `📊 Ver desglose por categoría (${catCount} ${catNoun})`;
+    }
+    if (catToggleBtn) {
+      catToggleBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      catToggleBtn.classList.toggle('is-expanded', expanded);
+    }
+    if (catBody) {
+      catBody.style.display = expanded ? 'grid' : 'none';
+      if (catCount === 0) {
+        catBody.innerHTML = `<div class="inv-val-cat-empty">No hay artículos con stock disponible actualmente.</div>`;
+      } else {
+        catBody.innerHTML = val.categories.map(c => {
+          const shareRounded = Math.max(0, Math.min(100, Math.round(c.sharePct)));
+          const artWord = c.productsCount === 1 ? 'art.' : 'arts.';
+          const udWord = c.units === 1 ? 'ud' : 'uds';
+          const missingTag = c.missingCostCount > 0
+            ? `<span class="inv-val-cat-warn">⚠️ ${c.missingCostCount} sin costo</span>`
+            : '';
+          return `
+            <div class="inv-val-cat-card">
+              <div class="inv-val-cat-head">
+                <strong class="inv-val-cat-name">${escapeHtmlAdmin(c.categoria)}</strong>
+                <span class="inv-val-cat-meta">${c.units} ${udWord} · ${c.productsCount} ${artWord} ${missingTag}</span>
+              </div>
+              <div class="inv-val-cat-bar-track" aria-hidden="true">
+                <div class="inv-val-cat-bar-fill" style="width:${shareRounded}%;"></div>
+              </div>
+              <div class="inv-val-cat-nums">
+                <div class="inv-val-cat-num-col">
+                  <span>Invertido</span>
+                  <strong>${formatUsdAdmin(c.investedUSD)}</strong>
+                </div>
+                <div class="inv-val-cat-num-col">
+                  <span>Capitalizado</span>
+                  <strong class="is-cap">${formatUsdAdmin(c.capitalizedUSD)}</strong>
+                </div>
+                <div class="inv-val-cat-num-col">
+                  <span>Ganancia · ${c.marginPct.toFixed(0)}%</span>
+                  <strong class="${c.profitUSD < 0 ? 'is-neg' : 'is-prof'}">${formatUsdAdmin(c.profitUSD, c.profitUSD > 0)}</strong>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+  }
+
+  function renderCriticalStockDrawer() {
+    const criticals = getCriticalStockProducts(state.products);
+    const count = criticals.length;
+    const outCount = criticals.filter(p => getProductStockQty(p) <= 0).length;
+    const lowCount = count - outCount;
+
+    const kpiCountEl = document.getElementById('kpi-low-stock-count');
+    if (kpiCountEl) kpiCountEl.textContent = String(count);
+
+    const kpiCard = document.getElementById('kpi-card-low-stock');
+    const expanded = !!state.dashboardCriticalExpanded;
+    if (kpiCard) {
+      kpiCard.classList.toggle('is-expanded', expanded);
+      kpiCard.classList.toggle('has-criticals', count > 0);
+      kpiCard.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    }
+
+    const cueTextEl = document.querySelector('#kpi-low-stock-cue .kpi-expand-cue-text');
+    if (cueTextEl) {
+      if (expanded) {
+        cueTextEl.textContent = 'Ocultar detalles';
+      } else {
+        cueTextEl.textContent = count > 0 ? 'Toca para ver detalles' : 'Sin alertas activas';
+      }
+    }
+
+    const drawer = document.getElementById('dash-critical-stock-drawer');
+    const titleEl = document.getElementById('dash-critical-title');
+    const subEl = document.getElementById('dash-critical-subtitle');
+    const listEl = document.getElementById('dash-critical-stock-list');
+
+    if (titleEl) titleEl.textContent = `⚠️ Artículos en Stock Crítico (${count})`;
+    if (subEl) {
+      if (count === 0) {
+        subEl.textContent = 'Todos los insumos están por encima de su stock mínimo.';
+      } else {
+        const parts = [];
+        if (outCount > 0) parts.push(`${outCount} ${outCount === 1 ? 'agotado' : 'agotados'}`);
+        if (lowCount > 0) parts.push(`${lowCount} con stock bajo`);
+        subEl.textContent = `${parts.join(' · ')} · Ordenados por prioridad (agotados primero)`;
+      }
+    }
+
+    if (!drawer || !listEl) return;
+    drawer.style.display = expanded ? 'block' : 'none';
+
+    if (count === 0) {
+      listEl.innerHTML = `
+        <div class="dash-critical-empty">
+          <span style="font-size:1.35rem;">✅</span>
+          <div>
+            <strong>¡Excelente control de inventario!</strong>
+            <p>No hay artículos agotados ni por debajo del stock mínimo en este momento.</p>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const rate = getActiveStoreRate();
+    listEl.innerHTML = criticals.map(prod => {
+      const stock = getProductStockQty(prod);
+      const minStock = getProductStockMin(prod);
+      const isOut = stock <= 0;
+      const costUsd = Math.max(0, Number(prod.costoUSD || 0) || 0);
+      const effSale = getProductEffectiveSalePriceUSD(prod);
+      const saleBs = effSale.unitPriceUSD * rate;
+      const safeId = escapeHtmlAdmin(prod.id);
+      const safeName = escapeHtmlAdmin(prod.nombre || 'Producto');
+      const safeCat = escapeHtmlAdmin(prod.categoria || 'Otros');
+      const safeSku = escapeHtmlAdmin(prod.sku || '-');
+      const safeImg = sanitizeUrlAdmin(prod.imagenURL);
+      const badgeHtml = isOut
+        ? `<span class="crit-status-badge is-out">AGOTADO · 0 uds</span>`
+        : `<span class="crit-status-badge is-low">BAJO · ${stock} ${stock === 1 ? 'ud' : 'uds'} / mín ${minStock}</span>`;
+      const costHtml = costUsd > 0
+        ? `<strong>${formatUsdAdmin(costUsd)}</strong>`
+        : `<span class="crit-no-cost">Sin costo</span>`;
+
+      return `
+        <article class="dash-critical-row ${isOut ? 'is-out' : 'is-low'}" data-crit-prod-id="${safeId}">
+          <div class="dash-critical-main">
+            <img src="${safeImg}" alt="" class="crit-item-thumb" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='logo-yolo.png'">
+            <div class="dash-critical-info">
+              <div class="dash-critical-name-row">
+                <strong class="dash-critical-name">${safeName}</strong>
+                ${badgeHtml}
+              </div>
+              <div class="dash-critical-meta">
+                <span class="crit-sku-tag">${safeSku}</span>
+                <span>${safeCat}</span>
+              </div>
+              <div class="dash-critical-prices">
+                <span>Costo rep.: ${costHtml}</span>
+                <span aria-hidden="true">·</span>
+                <span>Venta: <strong>${formatUsdAdmin(effSale.unitPriceUSD)}</strong> <small>(${formatBsVE(saleBs)})</small></span>
+              </div>
+            </div>
+          </div>
+          <div class="dash-critical-actions">
+            <button type="button" class="btn-primary dash-crit-btn-restock" data-crit-action="restock" data-id="${safeId}">📦 Reponer</button>
+            <button type="button" class="btn-secondary dash-crit-btn-edit" data-crit-action="edit" data-id="${safeId}">🔎 Editar / Ver</button>
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('[data-crit-action="restock"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        openQuickStockModal(btn.dataset.id);
+      });
+    });
+
+    listEl.querySelectorAll('[data-crit-action="edit"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        navigateToProductInInventory(btn.dataset.id, true);
+      });
+    });
+  }
+
+  function updateInventoryCriticalFilterCounts() {
+    const allCount = (state.products || []).length;
+    const critCount = getCriticalStockProducts(state.products).length;
+
+    const allEl = document.getElementById('inv-filter-count-all');
+    const critEl = document.getElementById('inv-filter-count-critical');
+    if (allEl) allEl.textContent = String(allCount);
+    if (critEl) critEl.textContent = String(critCount);
+
+    const btnAll = document.getElementById('btn-inv-filter-all');
+    const btnCrit = document.getElementById('btn-inv-filter-critical');
+    const critActive = !!state.inventoryCriticalOnly;
+
+    if (btnAll) {
+      btnAll.classList.toggle('active', !critActive);
+      btnAll.setAttribute('aria-pressed', !critActive ? 'true' : 'false');
+    }
+    if (btnCrit) {
+      btnCrit.classList.toggle('active', critActive);
+      btnCrit.classList.toggle('has-alerts', critCount > 0);
+      btnCrit.setAttribute('aria-pressed', critActive ? 'true' : 'false');
+    }
+  }
+
+  function renderDashboardInventoryInsights() {
+    renderCriticalStockDrawer();
+    renderInventoryValuationPanel();
+    updateInventoryCriticalFilterCounts();
+  }
+
+  function navigateToProductInInventory(prodId, openEditModal = true) {
+    const prod = (state.products || []).find(p => p.id === prodId);
+    if (!prod) return;
+
+    state.inventoryCriticalOnly = false;
+    const invSearch = document.getElementById('inv-search-input');
+    if (invSearch) invSearch.value = '';
+
+    const invTabBtn = document.querySelector('[data-tab="admin-inventory"]');
+    if (invTabBtn) invTabBtn.click();
+    else renderInventoryTable('');
+
+    setTimeout(() => {
+      const candidates = document.querySelectorAll(`[data-product-id="${CSS.escape ? CSS.escape(prod.id) : prod.id.replace(/"/g, '\\"')}"]`);
+      let targetEl = null;
+      candidates.forEach(el => {
+        if (!targetEl && el.offsetParent !== null) targetEl = el;
+      });
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        targetEl.classList.add('inv-row-highlight');
+        setTimeout(() => targetEl.classList.remove('inv-row-highlight'), 2200);
+      }
+      if (openEditModal) {
+        openProductModal(prod);
+      }
+    }, 60);
   }
 
   function renderAccountsBalance() {
@@ -1893,7 +2392,7 @@
         <div style="text-align: right;">
           <strong style="color: var(--ty-primary);">${formatBsVE(oBs)}</strong>
           <div style="font-size:0.72rem; color:var(--text-secondary);">Ref. $${Number(o.totalUSD || 0).toFixed(2)}</div>
-          <div><span class="status-badge status-${(o.estado || 'Pendiente').replace(/\s+/g, '-')}">${o.estado || 'Pendiente'}</span></div>
+          <div><span class="status-badge status-${isOrderPending(o) ? 'Pendiente' : (o.estado || 'Pendiente').replace(/\s+/g, '-')}">${escapeHtmlAdmin(o.estado || 'Pendiente')}</span></div>
         </div>
       </div>
     `;
@@ -1949,7 +2448,7 @@
 
     const counts = {
       all: state.orders.length,
-      pending: state.orders.filter(o => o.estado === 'Pendiente').length,
+      pending: state.orders.filter(o => isOrderPending(o)).length,
       confirmed: state.orders.filter(o => o.estado === 'Confirmado').length,
       prep: state.orders.filter(o => o.estado === 'En Preparación').length,
       delivery: state.orders.filter(o => o.estado === 'En Delivery').length,
@@ -1974,7 +2473,9 @@
 
     let filtered = state.orders;
     if (filterStatus !== 'all') {
-      filtered = state.orders.filter(o => o.estado === filterStatus);
+      filtered = filterStatus === 'Pendiente'
+        ? state.orders.filter(o => isOrderPending(o))
+        : state.orders.filter(o => o.estado === filterStatus);
     }
 
     if (filtered.length === 0) {
@@ -2033,7 +2534,7 @@
               </div>
             </div>
             <div style="text-align: right;">
-              <span class="status-badge status-${(order.estado || 'Pendiente').replace(/\s+/g, '-')}">${escapeHtmlAdmin(order.estado || 'Pendiente')}</span>
+              <span class="status-badge status-${isOrderPending(order) ? 'Pendiente' : (order.estado || 'Pendiente').replace(/\s+/g, '-')}">${escapeHtmlAdmin(order.estado || 'Pendiente')}</span>
               <div style="font-size: 1.12rem; font-weight: 800; color: var(--ty-primary); margin-top: 4px;">
                 ${formatBsVE(totalBs)}
               </div>
@@ -2067,6 +2568,7 @@
             <div style="display: flex; align-items: center; gap: 8px;">
               <label style="font-size: 0.8rem; font-weight: 700;">Cambiar Estado:</label>
               <select class="select-order-status" data-order-id="${escapeHtmlAdmin(order.id)}" style="padding: 5px 8px; font-size: 0.8rem; border-radius: 6px;">
+                <option value="Pendiente de verificación" ${order.estado === 'Pendiente de verificación' ? 'selected' : ''}>⏳ Pendiente de verificación</option>
                 <option value="Pendiente" ${order.estado === 'Pendiente' ? 'selected' : ''}>⏳ Pendiente</option>
                 <option value="Confirmado" ${order.estado === 'Confirmado' ? 'selected' : ''}>✅ Confirmado</option>
                 <option value="En Preparación" ${order.estado === 'En Preparación' ? 'selected' : ''}>📦 En Preparación</option>
@@ -2777,10 +3279,7 @@
         saveState();
         const searchEl = document.getElementById('inv-search-input');
         renderInventoryTable(searchEl ? searchEl.value : '');
-        const lowEl = document.getElementById('kpi-low-stock-count');
-        if (lowEl) {
-          lowEl.textContent = state.products.filter(p => Number(p.stockActual || 0) <= (p.stockMinimo || 5)).length;
-        }
+        renderDashboardInventoryInsights();
         syncWithSheets('update_stock', { productId: target.id, newStock: prevStock }, true);
         showToast(`↩️ Stock restaurado: ${shortName} (${prevStock} u.)`, 'info');
       });
@@ -2801,11 +3300,7 @@
       ? options.query
       : ((document.getElementById('inv-search-input') || {}).value || '');
     renderInventoryTable(activeQuery);
-
-    const lowEl = document.getElementById('kpi-low-stock-count');
-    if (lowEl) {
-      lowEl.textContent = state.products.filter(p => Number(p.stockActual || 0) <= (p.stockMinimo || 5)).length;
-    }
+    renderDashboardInventoryInsights();
 
     syncWithSheets('update_stock', { productId: prod.id, newStock: prod.stockActual }, true);
 
@@ -2867,12 +3362,16 @@
     if (!tbody && !mobileCardsEl) return;
 
     updateInventoryLockUI();
+    updateInventoryCriticalFilterCounts();
 
     const activeQuery = (typeof query === 'string')
       ? query
       : ((document.getElementById('inv-search-input') || {}).value || '');
 
-    let filtered = state.products;
+    let filtered = state.inventoryCriticalOnly
+      ? getCriticalStockProducts(state.products)
+      : state.products;
+
     if (activeQuery.trim() !== '') {
       const q = activeQuery.toLowerCase();
       filtered = filtered.filter(p =>
@@ -2885,21 +3384,38 @@
     const unlocked = !!state.inventoryQuickStockUnlocked;
 
     if (filtered.length === 0) {
+      const emptyMsgHtml = (state.inventoryCriticalOnly && !activeQuery.trim())
+        ? `✅ <strong>¡Sin artículos en stock crítico!</strong> Todos tus insumos están por encima del mínimo. <button type="button" class="btn-micro" data-inv-reset-filter="all" style="margin-left:8px;">Ver todos</button>`
+        : `No se encontraron insumos${activeQuery.trim() ? ` para "${escapeHtmlAdmin(activeQuery.trim())}"` : ''}${state.inventoryCriticalOnly ? ' en Stock Crítico' : ''}.`;
       if (tbody) {
         tbody.innerHTML = `
           <tr>
             <td colspan="10" style="text-align:center; padding:28px 16px; color:var(--text-muted);">
-              No se encontraron insumos${activeQuery.trim() ? ` para "${escapeHtmlAdmin(activeQuery.trim())}"` : ''}.
+              ${emptyMsgHtml}
             </td>
           </tr>
         `;
+        const resetBtn = tbody.querySelector('[data-inv-reset-filter="all"]');
+        if (resetBtn) {
+          resetBtn.addEventListener('click', () => {
+            state.inventoryCriticalOnly = false;
+            renderInventoryTable(activeQuery);
+          });
+        }
       }
       if (mobileCardsEl) {
         mobileCardsEl.innerHTML = `
-          <div style="text-align:center; padding:28px 16px; color:var(--text-muted); font-size:0.88rem;">
-            No se encontraron insumos${activeQuery.trim() ? ` para "${escapeHtmlAdmin(activeQuery.trim())}"` : ''}.
+          <div style="text-align:center; padding:28px 16px; color:var(--text-muted); font-size:0.88rem; line-height:1.5;">
+            ${emptyMsgHtml}
           </div>
         `;
+        const resetBtnM = mobileCardsEl.querySelector('[data-inv-reset-filter="all"]');
+        if (resetBtnM) {
+          resetBtnM.addEventListener('click', () => {
+            state.inventoryCriticalOnly = false;
+            renderInventoryTable(activeQuery);
+          });
+        }
       }
       return;
     }
@@ -2939,20 +3455,22 @@
         galCount > 0 ? `📷 +${galCount}` : ''
       ].filter(Boolean).join(' · ');
 
+      const safeId = escapeHtmlAdmin(prod.id);
       const safeName = escapeHtmlAdmin(prod.nombre || '');
       const safeCat = escapeHtmlAdmin(prod.categoria || '');
       const safeSku = escapeHtmlAdmin(prod.sku || '-');
+      const safeImg = sanitizeUrlAdmin(prod.imagenURL);
 
       const stockControlHtml = unlocked
         ? `
           <div class="inv-quick-stepper">
-            <button type="button" class="inv-stock-step-btn is-dec" data-action="stock-dec" data-id="${prod.id}" aria-label="Restar 1 a ${safeName}" ${stockNum <= 0 ? 'disabled' : ''}>−</button>
-            <button type="button" class="inv-stock-val-btn ${stockStateClass}" data-action="open-stock-modal" data-id="${prod.id}" title="Toca para ajustar cantidad exacta">${stockNum}</button>
-            <button type="button" class="inv-stock-step-btn is-inc" data-action="stock-inc" data-id="${prod.id}" aria-label="Sumar 1 a ${safeName}">+</button>
+            <button type="button" class="inv-stock-step-btn is-dec" data-action="stock-dec" data-id="${safeId}" aria-label="Restar 1 a ${safeName}" ${stockNum <= 0 ? 'disabled' : ''}>−</button>
+            <button type="button" class="inv-stock-val-btn ${stockStateClass}" data-action="open-stock-modal" data-id="${safeId}" title="Toca para ajustar cantidad exacta">${stockNum}</button>
+            <button type="button" class="inv-stock-step-btn is-inc" data-action="stock-inc" data-id="${safeId}" aria-label="Sumar 1 a ${safeName}">+</button>
           </div>
         `
         : `
-          <button type="button" class="inv-stock-pill ${stockStateClass}" data-action="open-stock-modal" data-id="${prod.id}" title="Toca para ajustar el stock de ${safeName}">
+          <button type="button" class="inv-stock-pill ${stockStateClass}" data-action="open-stock-modal" data-id="${safeId}" title="Toca para ajustar el stock de ${safeName}">
             <span class="inv-stock-qty">${stockNum} u.</span>
             <span class="inv-stock-state-tag">${stockShortTag}</span>
             <span class="inv-stock-edit-cue" aria-hidden="true">✏️</span>
@@ -2971,19 +3489,21 @@
         stockColor,
         stockLabel,
         metaBadges,
+        safeId,
         safeName,
         safeCat,
         safeSku,
+        safeImg,
         stockControlHtml
       };
     });
 
     if (tbody) {
       tbody.innerHTML = itemsData.map(item => `
-        <tr>
+        <tr data-product-id="${item.safeId}">
           <td>
             <div style="display:flex; align-items:center; gap:8px;">
-              <img src="${item.prod.imagenURL || 'logo-yolo.png'}" referrerpolicy="no-referrer" style="width:40px; height:40px; border-radius:8px; object-fit:cover; border:1px solid var(--border-light); flex-shrink:0;" onerror="this.onerror=null; this.src='logo-yolo.png'">
+              <img src="${item.safeImg}" referrerpolicy="no-referrer" style="width:40px; height:40px; border-radius:8px; object-fit:cover; border:1px solid var(--border-light); flex-shrink:0;" onerror="this.onerror=null; this.src='logo-yolo.png'">
               <div>
                 <strong>${item.safeName}</strong>
                 <div style="font-size:0.74rem; color:var(--text-muted);">${escapeHtmlAdmin(item.metaBadges)}</div>
@@ -3007,8 +3527,8 @@
           <td><span style="font-weight:700; color:${item.stockColor}; white-space:nowrap;">● ${item.stockLabel}</span></td>
           <td>
             <div style="display:flex; gap:6px;">
-              <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.75rem;" data-action="edit-product" data-id="${item.prod.id}">✏️ Editar</button>
-              <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.75rem; color:#ef4444; border-color:rgba(239,68,68,0.3);" data-action="delete-product" data-id="${item.prod.id}" title="Eliminar Insumo">🗑️</button>
+              <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.75rem;" data-action="edit-product" data-id="${item.safeId}">✏️ Editar</button>
+              <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:0.75rem; color:#ef4444; border-color:rgba(239,68,68,0.3);" data-action="delete-product" data-id="${item.safeId}" title="Eliminar Insumo">🗑️</button>
             </div>
           </td>
         </tr>
@@ -3018,9 +3538,9 @@
 
     if (mobileCardsEl) {
       mobileCardsEl.innerHTML = itemsData.map(item => `
-        <article class="inv-mobile-card" data-product-id="${item.prod.id}">
+        <article class="inv-mobile-card" data-product-id="${item.safeId}">
           <div class="inv-mobile-card-top">
-            <img src="${item.prod.imagenURL || 'logo-yolo.png'}" referrerpolicy="no-referrer" class="inv-mobile-thumb" alt="" onerror="this.onerror=null; this.src='logo-yolo.png'">
+            <img src="${item.safeImg}" referrerpolicy="no-referrer" class="inv-mobile-thumb" alt="" onerror="this.onerror=null; this.src='logo-yolo.png'">
             <div class="inv-mobile-info">
               <div class="inv-mobile-title">${item.safeName}</div>
               <div class="inv-mobile-sub">
@@ -3050,8 +3570,8 @@
               ${item.stockControlHtml}
             </div>
             <div class="inv-mobile-actions">
-              <button type="button" class="btn-secondary inv-mobile-edit-btn" data-action="edit-product" data-id="${item.prod.id}">✏️ Editar</button>
-              <button type="button" class="btn-secondary inv-mobile-del-btn" data-action="delete-product" data-id="${item.prod.id}" title="Eliminar Insumo" aria-label="Eliminar ${item.safeName}">🗑️</button>
+              <button type="button" class="btn-secondary inv-mobile-edit-btn" data-action="edit-product" data-id="${item.safeId}">✏️ Editar</button>
+              <button type="button" class="btn-secondary inv-mobile-del-btn" data-action="delete-product" data-id="${item.safeId}" title="Eliminar Insumo" aria-label="Eliminar ${item.safeName}">🗑️</button>
             </div>
           </div>
         </article>
@@ -3122,7 +3642,7 @@
       });
       c._orders = clientOrders;
       c._orderCount = clientOrders.length;
-      c._hasActiveOrder = clientOrders.some(o => ['Pendiente', 'Confirmado', 'En Preparación', 'En Delivery'].includes(o.estado));
+      c._hasActiveOrder = clientOrders.some(o => isOrderPending(o) || ['Confirmado', 'En Preparación', 'En Delivery'].includes(o.estado));
       c._isVip = (c.nivelFidelidad && c.nivelFidelidad.includes('VIP')) || c._orderCount >= 10;
     });
 
@@ -5297,16 +5817,20 @@
     const waInput = document.getElementById('cfg-whatsapp');
     if (waInput) waInput.value = state.config.whatsappNumber || '584146553430';
 
-    // Estado visual de PINs individuales por usuario
-    const hashes = (state.config && state.config.userPinHashes && typeof state.config.userPinHashes === 'object')
-      ? state.config.userPinHashes
+    // Estado visual de PINs individuales por usuario (solo metadatos seguros del servidor, sin hashes)
+    const pinStatus = (state.config && state.config.pinStatus && typeof state.config.pinStatus === 'object')
+      ? state.config.pinStatus
       : {};
     ['iyasely', 'carlos', 'moises'].forEach(uid => {
       const badge = document.getElementById(`pin-status-${uid}`);
       if (badge) {
-        const isCustom = !!hashes[uid];
+        const info = pinStatus[uid];
+        const isCustom = !!(info && info.configured);
+        const isPbkdf2 = !!(info && info.algorithm === 'pbkdf2_sha256');
         badge.className = `pin-status-badge ${isCustom ? 'custom' : 'initial'}`;
-        badge.textContent = isCustom ? '✅ Personalizado' : '⚠️ PIN inicial';
+        badge.textContent = isCustom
+          ? (isPbkdf2 ? '✅ PBKDF2 Activo' : '✅ Personalizado')
+          : '⚠️ PIN inicial';
       }
     });
     const delivKmInput = document.getElementById('cfg-delivery-per-km');
@@ -6614,16 +7138,18 @@
       });
     }
 
-    // Enlace seguro hacia Modo Edición Web (compatible con app instalada Administrador en Android/iPhone)
+    // Enlace seguro hacia Modo Edición Web (pasa token HMAC-SHA256 de corta vida consumido al instante)
     const btnOpenLiveEditor = document.getElementById('btn-open-live-editor');
     if (btnOpenLiveEditor) {
       btnOpenLiveEditor.addEventListener('click', () => {
-        if (sessionStorage.getItem(PIN_SESSION_KEY) === 'true') {
+        if (hasValidAdminSession()) {
           try {
             const currentAdminUrl = window.location.href.split('?')[0].split('#')[0];
             localStorage.setItem('TY_ADMIN_EDIT_HANDOFF', JSON.stringify({
               active: true,
               user: sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'iyasely',
+              role: sessionStorage.getItem(USER_ROLE_KEY) || 'admin',
+              authToken: getAdminAuthToken(),
               adminUrl: currentAdminUrl,
               exp: Date.now() + 2 * 60 * 60 * 1000
             }));
@@ -6766,6 +7292,72 @@
 
     const invSearch = document.getElementById('inv-search-input');
     if (invSearch) invSearch.addEventListener('input', (e) => renderInventoryTable(e.target.value));
+
+    // Filtros rápidos de Inventario: Todos vs Solo Críticos (v38.1)
+    const btnInvFilterAll = document.getElementById('btn-inv-filter-all');
+    if (btnInvFilterAll) {
+      btnInvFilterAll.addEventListener('click', () => {
+        state.inventoryCriticalOnly = false;
+        renderInventoryTable();
+      });
+    }
+    const btnInvFilterCritical = document.getElementById('btn-inv-filter-critical');
+    if (btnInvFilterCritical) {
+      btnInvFilterCritical.addEventListener('click', () => {
+        state.inventoryCriticalOnly = !state.inventoryCriticalOnly;
+        renderInventoryTable();
+      });
+    }
+
+    // Tarjeta STOCK CRÍTICO interactiva + Desglose de Valoración del Inventario (v38.1)
+    const kpiLowStockCard = document.getElementById('kpi-card-low-stock');
+    const toggleCriticalStockDrawer = () => {
+      state.dashboardCriticalExpanded = !state.dashboardCriticalExpanded;
+      renderCriticalStockDrawer();
+      if (state.dashboardCriticalExpanded) {
+        const drawer = document.getElementById('dash-critical-stock-drawer');
+        if (drawer && typeof drawer.scrollIntoView === 'function') {
+          setTimeout(() => drawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 40);
+        }
+      }
+    };
+    if (kpiLowStockCard) {
+      kpiLowStockCard.addEventListener('click', toggleCriticalStockDrawer);
+      kpiLowStockCard.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+          e.preventDefault();
+          toggleCriticalStockDrawer();
+        }
+      });
+    }
+
+    const btnDashCritClose = document.getElementById('btn-dash-critical-close');
+    if (btnDashCritClose) {
+      btnDashCritClose.addEventListener('click', () => {
+        state.dashboardCriticalExpanded = false;
+        renderCriticalStockDrawer();
+      });
+    }
+
+    const btnDashCritGotoInv = document.getElementById('btn-dash-critical-goto-inv');
+    if (btnDashCritGotoInv) {
+      btnDashCritGotoInv.addEventListener('click', () => {
+        state.inventoryCriticalOnly = true;
+        const searchEl = document.getElementById('inv-search-input');
+        if (searchEl) searchEl.value = '';
+        const invTabBtn = document.querySelector('[data-tab="admin-inventory"]');
+        if (invTabBtn) invTabBtn.click();
+        else renderInventoryTable('');
+      });
+    }
+
+    const btnToggleValCats = document.getElementById('btn-toggle-inv-val-categories');
+    if (btnToggleValCats) {
+      btnToggleValCats.addEventListener('click', () => {
+        state.dashboardValuationCatsExpanded = !state.dashboardValuationCatsExpanded;
+        renderInventoryValuationPanel();
+      });
+    }
 
     // Protección 3 capas de stock en Inventario (v37.2)
     initInventoryScrollGuard();
@@ -6928,12 +7520,17 @@
         const box = document.getElementById('cloud-sync-logs');
         if (box) {
           if (res.success && res.data) {
+            const safeFolderUrl = /^https:\/\/drive\.google\.com\//i.test(String(res.data.photosFolderUrl || ''))
+              ? escapeHtmlAdmin(res.data.photosFolderUrl)
+              : '';
             const driveMsg = res.data.driveReady
-              ? ` · 📁 Google Drive Fotos: <a href="${res.data.photosFolderUrl}" target="_blank" style="color:var(--ty-primary-dark); font-weight:700;">Carpeta Activa</a>`
-              : ' · ⚠️ Falta actualizar Code.gs v2 para fotos en Google Drive';
-            box.innerHTML = `🟢 <strong>Conexión exitosa (v${res.data.storageVersion || 1}):</strong> Backend de Tiendas Yolo respondió OK a las ${new Date().toLocaleTimeString()}${driveMsg}.`;
+              ? (safeFolderUrl
+                  ? ` · 📁 Google Drive Fotos: <a href="${safeFolderUrl}" target="_blank" rel="noopener noreferrer" style="color:var(--ty-primary-dark); font-weight:700;">Carpeta Activa</a>`
+                  : ' · 📁 Google Drive Fotos: Activo')
+              : ' · ⚠️ Falta actualizar Code.gs v3.0 para fotos en Google Drive';
+            box.innerHTML = `🟢 <strong>Conexión exitosa (v${escapeHtmlAdmin(res.data.storageVersion || 1)}):</strong> Backend de Tiendas Yolo respondió OK a las ${escapeHtmlAdmin(new Date().toLocaleTimeString())}${driveMsg}.`;
           } else {
-            box.innerHTML = `⚠️ <strong>Respuesta:</strong> ${res.error || res.message || 'Verificada'}`;
+            box.innerHTML = `⚠️ <strong>Respuesta:</strong> ${escapeHtmlAdmin(res.error || res.message || 'Verificada')}`;
           }
         }
       });
@@ -7002,7 +7599,7 @@
       });
     }
 
-    // Guardar PINs individuales cifrados (SHA-256) en Google Sheets
+    // Guardar PINs individuales cifrados server-side (PBKDF2-HMAC-SHA256) en Google Sheets
     const btnSavePins = document.getElementById('btn-save-user-pins');
     if (btnSavePins) {
       btnSavePins.addEventListener('click', async () => {
@@ -7011,7 +7608,7 @@
           { uid: 'carlos', label: 'Carlos', el: document.getElementById('cfg-pin-carlos') },
           { uid: 'moises', label: 'Moisés', el: document.getElementById('cfg-pin-moises') }
         ];
-        const nextHashes = Object.assign({}, (state.config && state.config.userPinHashes) || {});
+        const pinsPayload = {};
         const updatedNames = [];
 
         for (const item of mapInputs) {
@@ -7022,7 +7619,7 @@
             if (item.el) item.el.focus();
             return;
           }
-          nextHashes[item.uid] = hashUserPinAdmin(item.uid, val);
+          pinsPayload[item.uid] = val;
           updatedNames.push(item.label);
         }
 
@@ -7033,27 +7630,24 @@
 
         const prevText = btnSavePins.textContent;
         btnSavePins.disabled = true;
-        btnSavePins.textContent = '☁️ Guardando PINs...';
+        btnSavePins.textContent = '☁️ Cifrando (PBKDF2)...';
 
-        state.config.userPinHashes = nextHashes;
-        delete state.config.adminPin;
-        saveState();
-
-        const res = await syncWithSheets('update_config', {
-          key: 'USER_PIN_HASHES_JSON',
-          value: JSON.stringify(nextHashes)
-        }, true);
+        const res = await syncWithSheets('save_user_pins', { pins: pinsPayload }, true);
 
         btnSavePins.disabled = false;
         btnSavePins.textContent = prevText;
 
         mapInputs.forEach(item => { if (item.el) item.el.value = ''; });
-        loadSettingsInputs();
 
         if (res && res.success) {
-          showToast(`🔐 PIN actualizado en la nube para: ${updatedNames.join(', ')}. La clave anterior quedó desactivada.`, 'success');
+          if (res.data && res.data.pinStatus) {
+            state.config.pinStatus = res.data.pinStatus;
+            saveState();
+          }
+          loadSettingsInputs();
+          showToast(`🔐 PIN cifrado (PBKDF2-SHA256) actualizado en la nube para: ${updatedNames.join(', ')}. La clave anterior quedó desactivada.`, 'success');
         } else {
-          showToast(`🔐 PIN actualizado localmente para: ${updatedNames.join(', ')}. Verifica conexión a Sheets.`, 'info');
+          showToast(`⚠️ No se pudo actualizar el PIN en el servidor: ${(res && res.error) || 'Verifica tu conexión y Code.gs v3.0.'}`, 'error');
         }
       });
     }
@@ -7651,7 +8245,7 @@
     try { initAdminProfileSwitcher(); } catch (e) { console.error('[Admin] Error en initAdminProfileSwitcher:', e); }
     try { fetchLiveBcvRateAdmin(false); } catch (e) { console.error('[Admin] Error en fetchLiveBcvRateAdmin:', e); }
     try { renderAllAdminModules(); } catch (e) { console.error('[Admin] Error en renderAllAdminModules:', e); }
-    try { syncCatalogFromCloudAdmin(true); } catch (e) { console.error('[Admin] Error en syncCatalogFromCloudAdmin:', e); }
+    try { if (hasValidAdminSession()) syncCatalogFromCloudAdmin(true); } catch (e) { console.error('[Admin] Error en syncCatalogFromCloudAdmin:', e); }
 
     // Actualización de tasa BCV periódica cada 30 min
     setInterval(() => fetchLiveBcvRateAdmin(false), 30 * 60 * 1000);
