@@ -12,16 +12,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Administrador">
-  <link rel="icon" type="image/png" href="favicon.png?v=37.2">
-  <link rel="apple-touch-icon" href="icon-192.png?v=37.2">
-  <link rel="manifest" href="manifest-admin.webmanifest?v=37.2">
+  <link rel="icon" type="image/png" href="favicon.png?v=38.1">
+  <link rel="apple-touch-icon" href="icon-192.png?v=38.1">
+  <link rel="manifest" href="manifest-admin.webmanifest?v=38.1">
 
   <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=20261224_v37_2">
+  <link rel="stylesheet" href="styles.css?v=20261226_v38_1">
   <style>
     /* Estilos Luxury Backoffice Tiendas Yolo */
     :root {
@@ -773,15 +773,87 @@
             <span class="kpi-sub" id="kpi-orders-delivered-count">0 entregados</span>
           </div>
         </div>
-        <div class="kpi-card card-inventory-alert">
+        <div class="kpi-card card-inventory-alert is-interactive" id="kpi-card-low-stock" role="button" tabindex="0" aria-expanded="false" aria-controls="dash-critical-stock-drawer" title="Toca para desplegar los artículos en stock crítico">
           <div class="kpi-icon-wrap">⚠️</div>
-          <div class="kpi-info">
+          <div class="kpi-info" style="min-width:0; flex:1;">
             <span class="kpi-title">Stock Crítico</span>
             <h3 class="kpi-value" id="kpi-low-stock-count">0</h3>
             <span class="kpi-sub">Insumos por reponer</span>
+            <span class="kpi-expand-cue" id="kpi-low-stock-cue">
+              <span class="kpi-expand-cue-text">Toca para ver detalles</span>
+              <span class="kpi-expand-chevron" aria-hidden="true">▾</span>
+            </span>
           </div>
         </div>
       </div>
+
+      <!-- PANEL DESPLEGABLE: ARTÍCULOS EN STOCK CRÍTICO (v38.1) -->
+      <section class="panel-box full-width-panel dash-critical-drawer" id="dash-critical-stock-drawer" aria-label="Artículos en Stock Crítico" style="display:none;">
+        <div class="dash-critical-header">
+          <div class="dash-critical-title-group">
+            <h4 class="panel-title dash-critical-title" id="dash-critical-title">⚠️ Artículos en Stock Crítico (0)</h4>
+            <span class="dash-critical-subtitle" id="dash-critical-subtitle">Ordenados por urgencia: agotados primero</span>
+          </div>
+          <div class="dash-critical-header-actions">
+            <button type="button" class="btn-secondary dash-critical-goto-inv" id="btn-dash-critical-goto-inv">🗃️ Ver en Inventario</button>
+            <button type="button" class="dash-critical-close-btn" id="btn-dash-critical-close" aria-label="Ocultar artículos críticos" title="Ocultar">✕</button>
+          </div>
+        </div>
+        <div class="dash-critical-list" id="dash-critical-stock-list"></div>
+      </section>
+
+      <!-- VALORACIÓN DEL INVENTARIO EXISTENTE (v38.1) -->
+      <section class="panel-box full-width-panel inv-valuation-panel" id="dashboard-inventory-valuation-panel" aria-label="Valoración del Inventario Existente">
+        <div class="panel-header inv-val-header">
+          <div class="inv-val-title-wrap">
+            <h4 class="panel-title" style="margin:0;">💎 Valoración del Inventario Existente</h4>
+            <span class="inv-val-stock-summary" id="inv-val-stock-summary">0 uds en 0 artículos con stock</span>
+          </div>
+          <span class="panel-tag inv-val-rate-tag" id="inv-val-rate-tag">Tasa Tienda: Bs. 1.100,00</span>
+        </div>
+
+        <div class="inv-val-metrics-grid">
+          <div class="inv-val-metric-card is-invested">
+            <div class="inv-val-metric-head">
+              <span class="inv-val-metric-label">Capital Invertido (Costo)</span>
+              <span class="inv-val-metric-badge">COSTO</span>
+            </div>
+            <div class="inv-val-metric-usd" id="inv-val-invested-usd">$0.00</div>
+            <div class="inv-val-metric-bs" id="inv-val-invested-bs">Bs. 0,00</div>
+            <div class="inv-val-metric-foot">Costo de reposición en almacén</div>
+          </div>
+
+          <div class="inv-val-metric-card is-capitalized">
+            <div class="inv-val-metric-head">
+              <span class="inv-val-metric-label">Monto Capitalizado (Al Vender Todo)</span>
+              <span class="inv-val-metric-badge">VENTA</span>
+            </div>
+            <div class="inv-val-metric-usd" id="inv-val-capitalized-usd">$0.00</div>
+            <div class="inv-val-metric-bs" id="inv-val-capitalized-bs">Bs. 0,00</div>
+            <div class="inv-val-metric-foot" id="inv-val-capitalized-foot">Precio de venta vigente en catálogo</div>
+          </div>
+
+          <div class="inv-val-metric-card is-profit">
+            <div class="inv-val-metric-head">
+              <span class="inv-val-metric-label">Ganancia Bruta Proyectada</span>
+              <span class="inv-val-margin-pill" id="inv-val-margin-pill">Margen: 0.0%</span>
+            </div>
+            <div class="inv-val-metric-usd" id="inv-val-profit-usd">$0.00</div>
+            <div class="inv-val-metric-bs" id="inv-val-profit-bs">Bs. 0,00</div>
+            <div class="inv-val-metric-foot">Capitalizado menos Capital Invertido</div>
+          </div>
+        </div>
+
+        <div class="inv-val-missing-cost-alert" id="inv-val-missing-cost-alert" role="note" style="display:none;"></div>
+
+        <div class="inv-val-cat-section">
+          <button type="button" class="inv-val-cat-toggle" id="btn-toggle-inv-val-categories" aria-expanded="false" aria-controls="inv-val-categories-body">
+            <span class="inv-val-cat-toggle-label" id="inv-val-cat-toggle-label">📊 Ver desglose por categoría (0 categorías)</span>
+            <span class="inv-val-cat-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div class="inv-val-categories-body" id="inv-val-categories-body" style="display:none;"></div>
+        </div>
+      </section>
 
       <!-- DOS COLUMNAS: CUENTAS Y PEDIDOS RECIENTES -->
       <div class="dashboard-two-cols">
@@ -1193,6 +1265,15 @@
         </div>
       </div>
 
+      <div class="inv-quick-filters-bar" id="inv-quick-filters-bar">
+        <button type="button" class="filter-pill inv-quick-filter-pill active" id="btn-inv-filter-all" data-inv-stock-filter="all" aria-pressed="true">
+          📦 Todos (<span id="inv-filter-count-all">0</span>)
+        </button>
+        <button type="button" class="filter-pill inv-quick-filter-pill is-critical" id="btn-inv-filter-critical" data-inv-stock-filter="critical" aria-pressed="false">
+          ⚠️ Solo Críticos (<span id="inv-filter-count-critical">0</span>)
+        </button>
+      </div>
+
       <div id="inv-stock-mode-banner" class="inv-stock-mode-banner is-locked" role="status">
         🔒 <strong>Desplazamiento seguro activo:</strong> los botones rápidos +/− están ocultos para evitar roces al navegar. Toca cualquier cantidad para ajustar ese producto o pulsa <em>Stock Protegido</em> para conteo rápido.
       </div>
@@ -1558,7 +1639,7 @@
             <button type="button" class="btn-primary" id="btn-save-user-pins">🔐 Guardar PINs en la Nube</button>
           </div>
           <span class="form-hint" style="display:block; margin-top:8px;">
-            Deja vacío cualquier campo que no quieras cambiar. Los PINs se guardan cifrados (SHA-256) en Google Sheets.
+            Deja vacío cualquier campo que no quieras cambiar. Los PINs se cifran en servidor con <strong>PBKDF2-HMAC-SHA256</strong> (salt aleatorio) en Google Sheets.
           </span>
         </div>
 
@@ -2906,6 +2987,6 @@
   </div>
 
   <!-- SCRIPT PRIVADO DEL PANEL DE GESTIÓN -->
-  <script src="admin.js?v=20261224_v37_2"></script>
+  <script src="admin.js?v=20261226_v38_1"></script>
 </body>
 </html>
