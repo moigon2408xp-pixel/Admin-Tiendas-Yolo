@@ -1,10 +1,10 @@
 /**
  * ============================================================================
- * TIENDAS YOLO® ADMINISTRADOR — SERVICE WORKER INDEPENDIENTE (PWA v38.1)
+ * TIENDAS YOLO® ADMINISTRADOR — SERVICE WORKER INDEPENDIENTE (PWA v38.2)
  * ============================================================================
  */
 
-const CACHE_NAME = 'tiendas-yolo-admin-cache-v38.1';
+const CACHE_NAME = 'tiendas-yolo-admin-cache-v38.2';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -92,6 +92,27 @@ self.addEventListener('fetch', event => {
     }).catch(() => {
       if (event.request.mode === 'navigate') {
         return caches.match('./index.html');
+      }
+    })
+  );
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const data = (event.notification && event.notification.data) || {};
+  const targetUrl = data.url || './index.html';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clientList => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          try {
+            client.postMessage({ type: 'OPEN_PENDING_ORDERS', orderId: data.orderId || '' });
+          } catch (e) {}
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
       }
     })
   );
