@@ -1,16 +1,16 @@
 /**
  * ============================================================================
- * TIENDAS YOLO® — BACKOFFICE & GESTIÓN ADMINISTRATIVA (admin.js v38.3)
+ * TIENDAS YOLO® — BACKOFFICE & GESTIÓN ADMINISTRATIVA (admin.js v38.5)
  * Panel de Gestión, Finanzas Completas, Pedidos, Comprobantes Cloud, Alertas
- * en Tiempo Real (PC & Móvil), Login Editorial + Huella WebAuthn, Inventario
- * con SKU Único, CRM de Clientes y Reporte Z
+ * en Tiempo Real (PC & Móvil), Login Editorial + Huella WebAuthn, Nota de
+ * Entrega Ticket Fiscal + RIF, Inventario con SKU Único, CRM y Reporte Z
  * ============================================================================
  */
 
 (function () {
   'use strict';
 
-  const ADMIN_APP_VERSION = 'v38.3';
+  const ADMIN_APP_VERSION = 'v38.5';
   const STORAGE_KEY = 'TIENDAS_YOLO_DATA_V2';
   const PIN_SESSION_KEY = 'TY_ADMIN_AUTH';
   const AUTH_TOKEN_KEY = 'TY_ADMIN_AUTH_TOKEN';
@@ -42,8 +42,15 @@
     inventoryQuickStockUnlocked: false,
     inventoryCriticalOnly: false,
     dashboardCriticalExpanded: false,
-    dashboardValuationCatsExpanded: false
+    dashboardValuationCatsExpanded: false,
+    lastConfigSaveTs: 0,
+    configSaveSeq: 0
   };
+
+  function markConfigSaved() {
+    state.lastConfigSaveTs = Date.now();
+    state.configSaveSeq = (state.configSaveSeq || 0) + 1;
+  }
 
   // ============================================================================
   // UTILIDADES DE FECHA LOCAL (VENEZUELA UTC-4) Y NORMALIZACIÓN DE CUENTAS
@@ -102,10 +109,14 @@
     return s.replace(/^'+(?=[=+\-@\t\r\n])/, '');
   }
 
-  function formatClientLevelLabel(raw) {
+  function formatClientLevelLabel(raw, orderCount = 0) {
+    const count = Number(orderCount || 0);
+    if (count >= 3) return '⭐ Cliente Frecuente';
     const s = cleanSheetText(raw);
-    if (!s) return '⭐ Cliente Yolo';
-    return s.replace(/\bmanicuristas?\b/gi, 'Cliente');
+    if (!s || /\b(vip|oro|plata|manicuristas?|mayorista|distribuidor|academia|pro|desc)\b|%/i.test(s)) {
+      return '⭐ Cliente Yolo';
+    }
+    return '⭐ Cliente Yolo';
   }
 
   function extractDriveFileIdAdmin(url) {
@@ -701,6 +712,7 @@
     }
 
     const syncModeChanged = state.config.bcvSyncMode !== bcvSyncMode;
+    markConfigSaved();
     state.config.pricingMode = 'manual';
     state.config.tasaFijaTienda = fixedRaw;
     state.config.priceRoundingMode = 'exact';
@@ -718,6 +730,7 @@
         syncWithSheets('update_config', { key: 'bcvSyncMode', value: bcvSyncMode }, true)
       ];
       await Promise.all(jobs).catch(() => {});
+      markConfigSaved();
       if (syncModeChanged) {
         await fetchLiveBcvRateAdmin(true);
       } else {
@@ -1535,7 +1548,7 @@
           telefono: "0414-6123456",
           salonNegocio: "Glow Nails Studio",
           zonaMaracaibo: "Bella Vista, Av. 4",
-          nivelFidelidad: "VIP Oro (15% desc.)",
+          nivelFidelidad: "⭐ Cliente Frecuente",
           totalPedidos: 18,
           totalCompradoUSD: 420.00,
           instagram: "@glownails.mcbo"
@@ -1546,7 +1559,7 @@
           telefono: "0424-7890123",
           salonNegocio: "Valentina Morales Nail Academy",
           zonaMaracaibo: "Calle 72 / 5 de Julio",
-          nivelFidelidad: "Academia / Mayorista (15% desc.)",
+          nivelFidelidad: "⭐ Cliente Frecuente",
           totalPedidos: 24,
           totalCompradoUSD: 680.00,
           instagram: "@valentinamoralesacademy"
@@ -1557,7 +1570,7 @@
           telefono: "0412-3456789",
           salonNegocio: "Dayana Nails & Spa",
           zonaMaracaibo: "Delicias Norte",
-          nivelFidelidad: "VIP Plata (10% desc.)",
+          nivelFidelidad: "⭐ Cliente Frecuente",
           totalPedidos: 12,
           totalCompradoUSD: 295.00,
           instagram: "@dayananails.spa"
@@ -1568,7 +1581,7 @@
           telefono: "0416-5551234",
           salonNegocio: "Karla Acrílicas Studio",
           zonaMaracaibo: "San Francisco",
-          nivelFidelidad: "Cliente Frecuente (5% desc.)",
+          nivelFidelidad: "⭐ Cliente Frecuente",
           totalPedidos: 8,
           totalCompradoUSD: 185.00,
           instagram: "@karla.acrilicas"
@@ -1579,9 +1592,9 @@
           telefono: "0414-2223344",
           salonNegocio: "Nails & Lashes By Sofi",
           zonaMaracaibo: "La Lago",
-          nivelFidelidad: "VIP Plata (10% desc.)",
-          totalPedidos: 9,
-          totalCompradoUSD: 230.00,
+          nivelFidelidad: "⭐ Cliente Yolo",
+          totalPedidos: 2,
+          totalCompradoUSD: 65.00,
           instagram: "@nailsbysofi.ve"
         }
       ];
@@ -1800,7 +1813,7 @@
       cliente: cleanSheetText(r.Cliente || r.cliente || 'Cliente') || 'Cliente',
       telefono: cleanTel,
       telefonoError: phoneErr,
-      salon: cleanSheetText(r.Salon_Negocio || r.salon || ''),
+      salon: cleanSheetText(r.Salon_Negocio || r.Salon || r.salon || ''),
       tipoEntrega: cleanSheetText(modalidad) || (deliveryUSD > 0 ? 'Delivery en Maracaibo' : (isDirect ? `Pickup / Retiro (${canal})` : 'Delivery')),
       modalidadEntrega: cleanSheetText(modalidad) || (deliveryUSD > 0 ? 'Delivery en Maracaibo' : 'Pickup / Retiro'),
       direccion: cleanSheetText(r.Direccion || r.direccion || ''),
@@ -1873,7 +1886,7 @@
       r.nombre = cleanSheetText(r.nombre || 'Cliente') || 'Cliente';
       r.instagram = cleanSheetText(r.instagram || '');
       r.salonNegocio = cleanSheetText(r.salonNegocio || '');
-      r.nivelFidelidad = formatClientLevelLabel(r.nivelFidelidad || '⭐ Cliente Yolo');
+      r.nivelFidelidad = formatClientLevelLabel(r.nivelFidelidad || '⭐ Cliente Yolo', r.totalPedidos || r.Total_Pedidos || 0);
       return r;
     }
     const nombre = cleanSheetText(r.Nombre || r.nombre || '');
@@ -1881,6 +1894,7 @@
     const telefonoError = isSheetFormulaError(rawTel);
     const telefono = cleanSheetText(rawTel);
     if (!nombre && !telefono) return null;
+    const totalPedidos = Number(r.Total_Pedidos || r.totalPedidos || 1);
     return {
       id: String(r.ID_Cliente || r.id || ('CLI-' + Date.now())).trim(),
       nombre: nombre || 'Cliente',
@@ -1889,9 +1903,9 @@
       instagram: cleanSheetText(r.Instagram || r.instagram || ''),
       salonNegocio: cleanSheetText(r.Salon_Negocio || r.salonNegocio || ''),
       zonaMaracaibo: cleanSheetText(r.Zona_Maracaibo || r.zonaMaracaibo || 'Maracaibo') || 'Maracaibo',
-      totalPedidos: Number(r.Total_Pedidos || r.totalPedidos || 1),
+      totalPedidos,
       totalCompradoUSD: Number(r.Total_Comprado_USD || r.totalCompradoUSD || 0),
-      nivelFidelidad: formatClientLevelLabel(r.Nivel_Fidelidad || r.nivelFidelidad || '⭐ Cliente Yolo'),
+      nivelFidelidad: formatClientLevelLabel(r.Nivel_Fidelidad || r.nivelFidelidad || '⭐ Cliente Yolo', totalPedidos),
       notas: cleanSheetText(r.Notas || r.notas || '')
     };
   }
@@ -2335,11 +2349,27 @@
     }
   }
 
+  function isUserEditingSettingsTab() {
+    const settingsContainer = document.getElementById('subtab-admin-settings') || document.getElementById('tab-config');
+    const isSettingsVisible = state.adminTab === 'admin-settings' ||
+      Boolean(settingsContainer && settingsContainer.style.display !== 'none' && settingsContainer.offsetParent !== null);
+    const activeEl = document.activeElement;
+    const isFocusedInSettings = Boolean(
+      activeEl &&
+      settingsContainer &&
+      settingsContainer.contains(activeEl) &&
+      /^(INPUT|SELECT|TEXTAREA)$/.test(activeEl.tagName)
+    );
+    return isSettingsVisible || isFocusedInSettings;
+  }
+
   async function syncCatalogFromCloudAdmin(silent = true, opts = {}) {
     if (!hasValidAdminSession()) {
       return false;
     }
-    lastOrderPollAt = Date.now();
+    const fetchStartedAt = Date.now();
+    const fetchStartConfigSeq = state.configSaveSeq || 0;
+    lastOrderPollAt = fetchStartedAt;
     const res = await syncWithSheets('get_all_data');
     if (res && res.success && res.data && Number(res.data.storageVersion || 0) >= 2) {
       if (Array.isArray(res.data.inventario) && res.data.inventario.length > 0) {
@@ -2357,7 +2387,12 @@
         const cloudClients = res.data.clientes.map(normalizeSheetClient).filter(Boolean);
         state.clients = mergeRecordsById(state.clients, cloudClients, c => (c.telefono || c.id || c.nombre).replace(/\D/g, '') || c.id);
       }
-      if (res.data.config && typeof res.data.config === 'object') {
+      // Race condition guard (v38.4): si el usuario guardó una configuración mientras este fetch estaba en vuelo,
+      // NO sobrescribir state.config ni localStorage con datos viejos.
+      const configSaveHappenedDuringFetch =
+        fetchStartedAt < (state.lastConfigSaveTs || 0) ||
+        fetchStartConfigSeq !== (state.configSaveSeq || 0);
+      if (res.data.config && typeof res.data.config === 'object' && !configSaveHappenedDuringFetch) {
         const cc = res.data.config;
         const prevBcvSyncMode = state.config.bcvSyncMode || 'bcv_direct';
         if (cc.tasaFijaTienda !== undefined && cc.tasaFijaTienda !== '') {
@@ -2382,7 +2417,7 @@
             localStorage.setItem('ty_banner_settings', JSON.stringify(prevB));
           } catch (e) {}
         }
-        if (cc.PAYMENT_SETTINGS_JSON) {
+        if (cc.PAYMENT_SETTINGS_JSON !== undefined && cc.PAYMENT_SETTINGS_JSON !== null && String(cc.PAYMENT_SETTINGS_JSON).trim() !== '') {
           try {
             const parsedPm = typeof cc.PAYMENT_SETTINGS_JSON === 'object'
               ? cc.PAYMENT_SETTINGS_JSON
@@ -2425,7 +2460,8 @@
       }
       reconcileDeliveredOrdersFinances(false);
       saveState();
-      renderAllAdminModules();
+      const skipSettingsInputs = Boolean(configSaveHappenedDuringFetch || (silent && isUserEditingSettingsTab()));
+      renderAllAdminModules({ skipSettingsInputs });
       processOrdersForAlerts(state.orders, true);
       if (!silent) showToast('☁️ Inventario, ventas, caja y clientes sincronizados desde la nube.', 'success');
       return true;
@@ -2510,7 +2546,7 @@
   // ============================================================================
   // RENDERIZADO DE TODOS LOS MÓDULOS
   // ============================================================================
-  function renderAllAdminModules() {
+  function renderAllAdminModules(opts = {}) {
     renderRatesReferenceUI();
     renderAdminDashboard();
     renderSalesModule();
@@ -2520,7 +2556,9 @@
     renderInventoryTable();
     renderClientsGrid();
     populateAdminCategorySelect();
-    loadSettingsInputs();
+    if (!(opts && opts.skipSettingsInputs)) {
+      loadSettingsInputs();
+    }
   }
 
   function isSaleVoided(o) {
@@ -4585,7 +4623,6 @@
       c._orders = clientOrders;
       c._orderCount = clientOrders.length;
       c._hasActiveOrder = clientOrders.some(o => isOrderPending(o) || ['Confirmado', 'En Preparación', 'En Delivery'].includes(o.estado));
-      c._isVip = (c.nivelFidelidad && c.nivelFidelidad.toUpperCase().includes('VIP')) || c._orderCount >= 10;
     });
 
     // Update filter counts in DOM
@@ -4593,8 +4630,6 @@
     if (elAll) elAll.textContent = state.clients.length;
     const elActive = document.getElementById('crm-count-active');
     if (elActive) elActive.textContent = state.clients.filter(c => c._hasActiveOrder).length;
-    const elVip = document.getElementById('crm-count-vip');
-    if (elVip) elVip.textContent = state.clients.filter(c => c._isVip).length;
     const elHistory = document.getElementById('crm-count-history');
     if (elHistory) elHistory.textContent = state.clients.filter(c => c._orderCount > 0).length;
 
@@ -4604,8 +4639,6 @@
     const activeFilter = state.activeCrmFilter || 'all';
     if (activeFilter === 'active') {
       filtered = filtered.filter(c => c._hasActiveOrder);
-    } else if (activeFilter === 'vip') {
-      filtered = filtered.filter(c => c._isVip);
     } else if (activeFilter === 'history') {
       filtered = filtered.filter(c => c._orderCount > 0);
     }
@@ -4627,7 +4660,8 @@
     }
 
     container.innerHTML = filtered.map(c => {
-      const displayLevel = formatClientLevelLabel(c.nivelFidelidad || '⭐ Cliente Yolo');
+      const effectiveOrders = Math.max(Number(c.totalPedidos || 0), Number(c._orderCount || 0));
+      const displayLevel = formatClientLevelLabel(c.nivelFidelidad || '⭐ Cliente Yolo', effectiveOrders);
       const displayName = cleanSheetText(c.nombre || 'Cliente') || 'Cliente';
       const displayPhone = cleanSheetText(c.telefono || '');
       return `
@@ -4681,24 +4715,75 @@
     });
   }
 
-  // COTIZACIÓN FORMAL / NOTA DE VENTA EN MODAL
+  // COTIZACIÓN FORMAL / NOTA DE ENTREGA (TICKET FISCAL v38.4) EN MODAL
+  let activeQuoteModalContext = null;
+
+  function formatStorePhoneDisplay(raw) {
+    const cleaned = cleanSheetText(raw || '');
+    if (!cleaned) return '0414-6553430';
+    const digits = cleaned.replace(/\D/g, '');
+    if (digits.length === 12 && digits.startsWith('58')) {
+      return `0${digits.slice(2, 5)}-${digits.slice(5)}`;
+    }
+    if (digits.length === 11 && digits.startsWith('0')) {
+      return `${digits.slice(0, 4)}-${digits.slice(4)}`;
+    }
+    return cleaned;
+  }
+
+  function formatReceiptModalityLabel(quoteData, deliveryUSD) {
+    const raw = cleanSheetText(
+      (quoteData && (quoteData.modalidadEntrega || quoteData.tipoEntrega || quoteData.deliveryType)) || ''
+    ).toLowerCase();
+    if (raw.includes('nacional') || raw.includes('mrw') || raw.includes('tealca') || raw.includes('zoom')) {
+      return '📦 Envío Nacional';
+    }
+    if (deliveryUSD <= 0 && (raw.includes('retiro') || raw.includes('pickup') || raw.includes('tienda') || raw.includes('mostrador') || raw.includes('presencial'))) {
+      return '🛍️ Retiro en Tienda Física';
+    }
+    if (deliveryUSD > 0 || raw.includes('delivery')) {
+      return '🚗 Delivery en Maracaibo';
+    }
+    return '🛍️ Retiro en Tienda Física';
+  }
+
+  function getFiscalTicketStatusMeta(quoteData) {
+    if (isSaleVoided(quoteData)) {
+      return { cls: 'is-void', text: '❌ NOTA ANULADA' };
+    }
+    if (isOrderPending(quoteData)) {
+      return { cls: 'is-pending', text: '⏳ PENDIENTE DE VERIFICACIÓN' };
+    }
+    return { cls: 'is-confirmed', text: '✅ PAGO CONFIRMADO & REGISTRADO' };
+  }
+
   function showQuoteModal(quoteData = null) {
     const modal = document.getElementById('modal-quote-viewer');
     if (!modal) return;
 
     const isReceipt = !!(quoteData && quoteData.isSaleReceipt);
+    const modalWin = modal.querySelector('.quote-modal-window');
+    const printArea = document.getElementById('printable-quote-area');
+    if (modalWin) modalWin.classList.toggle('is-fiscal-ticket', isReceipt);
+    if (printArea) printArea.classList.toggle('is-fiscal-ticket', isReceipt);
+
     const titleEl = modal.querySelector('.modal-title');
     if (titleEl) {
-      titleEl.textContent = isReceipt ? '🧾 Nota de Venta / Comprobante — Tiendas Yolo' : '📄 Cotización Formal — Tiendas Yolo';
+      titleEl.textContent = isReceipt ? '🧾 Nota de Entrega — Tiendas Yolo' : '📄 Cotización Formal — Tiendas Yolo';
     }
 
     const rate = getActiveStoreRate();
-    const quoteId = quoteData ? quoteData.id : "COT-" + new Date().getFullYear() + "-" + ("0000" + ((state.quotes ? state.quotes.length : 0) + 1)).slice(-4);
+    const storePhone = formatStorePhoneDisplay(state.config && state.config.whatsappNumber);
+    const storeLocationLine = `Maracaibo, Zulia — Venezuela • RIF: J-503390468 | WhatsApp: ${storePhone}`;
+
+    const quoteId = quoteData ? cleanSheetText(quoteData.id) : "COT-" + new Date().getFullYear() + "-" + ("0000" + ((state.quotes ? state.quotes.length : 0) + 1)).slice(-4);
     const dateStr = quoteData ? formatDateVE(quoteData.fecha) : new Date().toLocaleDateString('es-VE');
-    const clientName = quoteData ? quoteData.cliente : "Academia de Uñas";
-    const clientPhone = quoteData ? (cleanSheetText(quoteData.telefono) || '-') : "0414-6553430";
-    const clientSalon = quoteData ? (quoteData.salonAcademia || quoteData.salon || "Cliente Tiendas Yolo") : "Salón VIP";
-    const items = quoteData ? (quoteData.items || []) : [];
+    const clientName = quoteData ? (cleanSheetText(quoteData.cliente) || 'Cliente') : "Academia de Uñas";
+    const clientPhone = quoteData ? (cleanSheetText(quoteData.telefono) || '-') : storePhone;
+    const rawSalon = quoteData ? cleanSheetText(quoteData.salonAcademia || quoteData.salon || '') : "Particular";
+    const clientSalon = rawSalon || "Cliente Tiendas Yolo";
+    const clientAddress = cleanSheetText((quoteData && quoteData.direccion) || '') || "Maracaibo, Zulia";
+    const items = quoteData ? getSafeOrderItems(quoteData) : [];
     const deliveryUSD = quoteData ? getOrderDeliveryUSD(quoteData) : 0;
     const discountUSD = quoteData ? Number(quoteData.descuentoUSD || 0) : 0;
     const itemsSumUSD = items.reduce((s, it) => {
@@ -4718,38 +4803,52 @@
     const grandTotalBs = quoteData && Number(quoteData.totalBs) > 0
       ? Number(quoteData.totalBs)
       : (grandTotalUSD * rate);
+    const delKm = quoteData && (quoteData.deliveryKm || quoteData.deliveryDistanceKm);
+    const payAcc = normalizePaymentAccount((quoteData && quoteData.metodoPago) || 'Pago Móvil');
+    const refClean = cleanSheetText((quoteData && (quoteData.referenciaPago || quoteData.referencia)) || '');
+    const modalityLabel = formatReceiptModalityLabel(quoteData, deliveryUSD);
+    const statusMeta = getFiscalTicketStatusMeta(quoteData);
 
+    // Actualizar cabecera con RIF + WhatsApp en ambas vistas
+    const formalSubEl = document.getElementById('print-quote-company-sub');
+    if (formalSubEl) formalSubEl.textContent = storeLocationLine;
+    const ftLocEl = document.getElementById('ft-store-location');
+    if (ftLocEl) ftLocEl.textContent = storeLocationLine;
+
+    // 1. Poblar campos de Cotización Formal (y mantener compatibilidad de IDs)
     document.getElementById('print-quote-id').textContent = quoteId;
     document.getElementById('print-quote-date').textContent = dateStr;
     document.getElementById('print-quote-validity').textContent = isReceipt
-      ? `${quoteData.estado || 'Confirmado'} (${normalizePaymentAccount(quoteData.metodoPago || 'Pago Móvil')}${quoteData.canalVenta ? ' · ' + quoteData.canalVenta : ''})`
+      ? `${(quoteData && quoteData.estado) || 'Confirmado'} (${payAcc}${quoteData && quoteData.canalVenta ? ' · ' + quoteData.canalVenta : ''})`
       : "7 días hábiles";
     document.getElementById('print-quote-rate').textContent = 'Bolívares (Bs.) y Ref. $';
     document.getElementById('print-client-name').textContent = clientName;
     document.getElementById('print-client-phone').textContent = clientPhone;
     document.getElementById('print-client-salon').textContent = clientSalon;
-    document.getElementById('print-client-address').textContent = (quoteData && quoteData.direccion) || "Maracaibo, Zulia";
+    document.getElementById('print-client-address').textContent = clientAddress;
 
     const tbody = document.getElementById('print-quote-items-body');
-    tbody.innerHTML = (items || []).map(it => {
-      const qty = Number(it.qty || it.quantity || 1);
-      const unitPrice = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
-      const unitBs = unitPrice * rate;
-      const totalUSD = Number(it.total !== undefined ? it.total : (qty * unitPrice));
-      const totalBs = totalUSD * rate;
-      const itemLabel = it.tono ? `${it.nombre} (${it.tono})` : it.nombre;
-      return `
-        <tr>
-          <td class="col-qty">${qty}</td>
-          <td class="col-desc"><strong>${escapeHtmlAdmin(itemLabel)}</strong></td>
-          <td class="col-unit">${formatBsVE(unitBs)}</td>
-          <td class="col-total">
-            <div><strong>${formatBsVE(totalBs)}</strong></div>
-            <div class="quote-ref-sub">Ref. $${totalUSD.toFixed(2)}</div>
-          </td>
-        </tr>
-      `;
-    }).join('');
+    if (tbody) {
+      tbody.innerHTML = (items || []).map(it => {
+        const qty = Number(it.qty || it.quantity || 1);
+        const unitPrice = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
+        const unitBs = unitPrice * rate;
+        const totalUSD = Number(it.total !== undefined ? it.total : (qty * unitPrice));
+        const totalBs = totalUSD * rate;
+        const itemLabel = it.tono ? `${it.nombre} (${it.tono})` : it.nombre;
+        return `
+          <tr>
+            <td class="col-qty">${qty}</td>
+            <td class="col-desc"><strong>${escapeHtmlAdmin(itemLabel)}</strong></td>
+            <td class="col-unit">${formatBsVE(unitBs)}</td>
+            <td class="col-total">
+              <div><strong>${formatBsVE(totalBs)}</strong></div>
+              <div class="quote-ref-sub">Ref. $${totalUSD.toFixed(2)}</div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
 
     document.getElementById('print-quote-subtotal-bs').textContent = formatBsVE(subtotalBs);
     document.getElementById('print-quote-subtotal-usd').textContent = `Ref. $${subtotalUSD.toFixed(2)}`;
@@ -4767,7 +4866,6 @@
     if (delRow) {
       delRow.style.display = deliveryUSD > 0 ? '' : 'none';
       const delLbl = document.getElementById('print-quote-delivery-label');
-      const delKm = quoteData && (quoteData.deliveryKm || quoteData.deliveryDistanceKm);
       if (delLbl) delLbl.textContent = `🛵 Delivery Maracaibo${delKm ? ` (${delKm} km)` : ''}:`;
       const dlBs = document.getElementById('print-quote-delivery-bs');
       const dlUsd = document.getElementById('print-quote-delivery-usd');
@@ -4781,15 +4879,115 @@
     const payMetaEl = document.getElementById('print-quote-payment-meta');
     if (payMetaEl) {
       if (isReceipt && quoteData) {
-        const payAcc = normalizePaymentAccount(quoteData.metodoPago || 'Pago Móvil');
-        const refTxt = quoteData.referenciaPago ? ` · <strong>Ref. Bancaria:</strong> ${escapeHtmlAdmin(quoteData.referenciaPago)}` : '';
-        const delTxt = deliveryUSD > 0 ? ` · <strong>Entrega:</strong> Delivery (${escapeHtmlAdmin(quoteData.direccion || 'Maracaibo')})` : ' · <strong>Entrega:</strong> Pickup / Retiro';
+        const refTxt = refClean ? ` · <strong>Ref. Bancaria:</strong> ${escapeHtmlAdmin(refClean)}` : '';
+        const delTxt = deliveryUSD > 0 ? ` · <strong>Entrega:</strong> Delivery (${escapeHtmlAdmin(clientAddress)})` : ' · <strong>Entrega:</strong> Pickup / Retiro';
         payMetaEl.innerHTML = `💳 <strong>Pago:</strong> ${escapeHtmlAdmin(payAcc)}${refTxt}${delTxt}`;
         payMetaEl.style.display = 'block';
       } else {
         payMetaEl.style.display = 'none';
       }
     }
+
+    // 2. Poblar Ticket de Máquina Fiscal (Nota de Entrega — v38.4)
+    const setFt = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = val;
+    };
+    const badgeEl = document.getElementById('ft-status-badge');
+    if (badgeEl) {
+      badgeEl.className = `ticket-badge-pill ${statusMeta.cls}`;
+      badgeEl.textContent = statusMeta.text;
+    }
+    const cleanDocId = quoteId.replace(/^#/, '');
+    setFt('ft-doc-id', `#${cleanDocId}`);
+    setFt('ft-doc-date', dateStr);
+    setFt('ft-doc-modality', modalityLabel);
+    setFt('ft-doc-payment', refClean ? `${payAcc} · Ref. ${refClean}` : payAcc);
+    setFt('ft-client-name', clientName);
+    setFt('ft-client-phone', clientPhone);
+    const ftSalonRow = document.getElementById('ft-client-salon-row');
+    if (ftSalonRow) {
+      if (rawSalon && rawSalon !== '-' && rawSalon.toLowerCase() !== 'particular') {
+        setFt('ft-client-salon', rawSalon);
+        ftSalonRow.style.display = '';
+      } else {
+        setFt('ft-client-salon', '');
+        ftSalonRow.style.display = 'none';
+      }
+    }
+    setFt('ft-client-address', clientAddress);
+
+    const ftTbody = document.getElementById('ft-items-tbody');
+    if (ftTbody) {
+      ftTbody.innerHTML = (items || []).map(it => {
+        const qty = Number(it.qty || it.quantity || 1);
+        const unitPrice = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
+        const unitBs = unitPrice * rate;
+        const totalUSD = Number(it.total !== undefined ? it.total : (qty * unitPrice));
+        const totalBs = totalUSD * rate;
+        const itemLabel = it.tono ? `${it.nombre} (${it.tono})` : it.nombre;
+        return `
+          <tr>
+            <td class="ft-col-qty">${qty}</td>
+            <td class="ft-col-item"><strong>${escapeHtmlAdmin(itemLabel)}</strong></td>
+            <td class="ft-col-unit">
+              <div>${formatBsVE(unitBs)}</div>
+              <div class="ft-ref-sub">Ref. $${unitPrice.toFixed(2)}</div>
+            </td>
+            <td class="ft-col-total">
+              <div><strong>${formatBsVE(totalBs)}</strong></div>
+              <div class="ft-ref-sub">Ref. $${totalUSD.toFixed(2)}</div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    setFt('ft-subtotal-bs', formatBsVE(subtotalBs));
+    setFt('ft-subtotal-usd', `Ref. $${subtotalUSD.toFixed(2)}`);
+
+    const ftDiscRow = document.getElementById('ft-discount-row');
+    if (ftDiscRow) {
+      ftDiscRow.style.display = discountUSD > 0 ? 'flex' : 'none';
+      setFt('ft-discount-bs', `-${formatBsVE(discountBs)}`);
+      setFt('ft-discount-usd', `-$${discountUSD.toFixed(2)}`);
+    }
+
+    if (deliveryUSD > 0) {
+      setFt('ft-delivery-label', `Delivery${delKm ? ` (${delKm} km)` : ''}:`);
+      setFt('ft-delivery-bs', formatBsVE(deliveryBs));
+      setFt('ft-delivery-usd', `Ref. $${deliveryUSD.toFixed(2)}`);
+    } else if (modalityLabel.includes('Nacional')) {
+      setFt('ft-delivery-label', 'Delivery:');
+      setFt('ft-delivery-bs', 'Cobro a destino');
+      setFt('ft-delivery-usd', '');
+    } else {
+      setFt('ft-delivery-label', 'Delivery:');
+      setFt('ft-delivery-bs', 'Retiro en Tienda ($0)');
+      setFt('ft-delivery-usd', '');
+    }
+
+    setFt('ft-grand-bs', formatBsVE(grandTotalBs));
+    setFt('ft-grand-usd', `Ref. $${grandTotalUSD.toFixed(2)}`);
+
+    activeQuoteModalContext = {
+      isReceipt,
+      quoteId: cleanDocId,
+      dateStr,
+      clientName,
+      clientPhone,
+      modalityLabel,
+      payAcc,
+      refClean,
+      items,
+      deliveryUSD,
+      deliveryBs,
+      discountUSD,
+      discountBs,
+      grandTotalBs,
+      grandTotalUSD,
+      rate
+    };
 
     updateProductBcvLivePreview();
     modal.style.display = 'flex';
@@ -6650,7 +6848,7 @@
         telefono: qPhone,
         salonNegocio: qSalon || 'Particular',
         zonaMaracaibo: qZone || 'Maracaibo',
-        nivelFidelidad: '🌟 Cliente VIP Yolo',
+        nivelFidelidad: '⭐ Cliente Yolo',
         totalPedidos: 1,
         totalCompradoUSD: amountUSD,
         instagram: ""
@@ -6715,7 +6913,7 @@
     const phone = document.getElementById('crm-phone').value.trim();
     const salon = document.getElementById('crm-salon').value.trim() || 'Particular';
     const zone = document.getElementById('crm-zone').value.trim() || 'Maracaibo';
-    const tier = formatClientLevelLabel(document.getElementById('crm-tier').value);
+    const tier = '⭐ Cliente Yolo';
 
     if (!name || !phone) {
       showToast("Ingresa nombre y teléfono del cliente.", "error");
@@ -6743,7 +6941,7 @@
     }
 
     document.getElementById('modal-client-entry').style.display = 'none';
-    showToast("¡Cliente agregado al Club VIP!", "success");
+    showToast("✅ Cliente registrado en el CRM.", "success");
   }
 
   function loadSettingsInputs() {
@@ -6799,17 +6997,6 @@
       }
     } catch (e) {}
 
-    // Reglas del Club de Clientes VIP (Dueños)
-    if (document.getElementById('cfg-vip-active')) {
-      document.getElementById('cfg-vip-active').value = (state.config.vipClubActive !== false) ? 'true' : 'false';
-    }
-    if (document.getElementById('cfg-vip-min-orders')) {
-      document.getElementById('cfg-vip-min-orders').value = state.config.vipMinOrders || 5;
-    }
-    if (document.getElementById('cfg-vip-discount-percent')) {
-      document.getElementById('cfg-vip-discount-percent').value = state.config.vipDiscountPercent || 10;
-    }
-
     // Alertas de Nuevos Pedidos (correos opcionales y estado local)
     const alertEmailsInp = document.getElementById('cfg-order-alert-emails');
     if (alertEmailsInp) {
@@ -6818,7 +7005,7 @@
     updateAlertControlsUI();
     refreshBiometricSecurityUI();
 
-    // Cuentas de Pago (nube primero, luego localStorage)
+    // Cuentas de Pago (nube primero, luego localStorage — respeta campos vacíos "" v38.4)
     try {
       const storedPm = JSON.parse(localStorage.getItem('ty_payment_settings') || '{}');
       const pmSettings = (state.config && state.config.paymentSettings && Object.keys(state.config.paymentSettings).length > 0)
@@ -6826,23 +7013,25 @@
         : storedPm;
       const bankSelect = document.getElementById('cfg-pm-bank');
       if (bankSelect) {
-        const savedBank = pmSettings.pmBank || 'Banesco (0134)';
+        const savedBank = pmSettings.pmBank !== undefined && pmSettings.pmBank !== null ? String(pmSettings.pmBank) : '';
         let found = false;
-        for (let opt of bankSelect.options) {
-          if (opt.value === savedBank || opt.text.includes(savedBank) || savedBank.includes(opt.value)) {
-            bankSelect.value = opt.value;
-            found = true;
-            break;
+        if (savedBank) {
+          for (let opt of bankSelect.options) {
+            if (opt.value === savedBank || opt.text.includes(savedBank) || savedBank.includes(opt.value)) {
+              bankSelect.value = opt.value;
+              found = true;
+              break;
+            }
           }
         }
         if (!found) bankSelect.value = 'Banesco (0134)';
       }
-      if (document.getElementById('cfg-pm-id')) document.getElementById('cfg-pm-id').value = pmSettings.pmId || 'V-28123456';
-      if (document.getElementById('cfg-pm-phone')) document.getElementById('cfg-pm-phone').value = pmSettings.pmPhone || '0414-6553430';
-      if (document.getElementById('cfg-binance-id')) document.getElementById('cfg-binance-id').value = pmSettings.binanceId || '829140291';
-      if (document.getElementById('cfg-binance-email')) document.getElementById('cfg-binance-email').value = pmSettings.binanceEmail || 'pagos@tiendasyolo.com';
-      if (document.getElementById('cfg-zelle-email')) document.getElementById('cfg-zelle-email').value = pmSettings.zelleEmail || 'tiendasyolove@gmail.com';
-      if (document.getElementById('cfg-cash-notes')) document.getElementById('cfg-cash-notes').value = pmSettings.cashNotes || 'Solo billetes en buen estado sin roturas.';
+      if (document.getElementById('cfg-pm-id')) document.getElementById('cfg-pm-id').value = pmSettings.pmId !== undefined && pmSettings.pmId !== null ? String(pmSettings.pmId) : '';
+      if (document.getElementById('cfg-pm-phone')) document.getElementById('cfg-pm-phone').value = pmSettings.pmPhone !== undefined && pmSettings.pmPhone !== null ? String(pmSettings.pmPhone) : '';
+      if (document.getElementById('cfg-binance-id')) document.getElementById('cfg-binance-id').value = pmSettings.binanceId !== undefined && pmSettings.binanceId !== null ? String(pmSettings.binanceId) : '';
+      if (document.getElementById('cfg-binance-email')) document.getElementById('cfg-binance-email').value = pmSettings.binanceEmail !== undefined && pmSettings.binanceEmail !== null ? String(pmSettings.binanceEmail) : '';
+      if (document.getElementById('cfg-zelle-email')) document.getElementById('cfg-zelle-email').value = pmSettings.zelleEmail !== undefined && pmSettings.zelleEmail !== null ? String(pmSettings.zelleEmail) : '';
+      if (document.getElementById('cfg-cash-notes')) document.getElementById('cfg-cash-notes').value = pmSettings.cashNotes !== undefined && pmSettings.cashNotes !== null ? String(pmSettings.cashNotes) : '';
     } catch(e){}
 
     const lblVer = document.getElementById('lbl-system-version-active');
@@ -7158,6 +7347,7 @@
           }, true);
           const finalUrl = (res && res.success && res.data && res.data.url) ? res.data.url : dataUrl;
           const capVal = aboutPhotoCap ? aboutPhotoCap.value.trim() : '';
+          markConfigSaved();
           state.config.aboutSpacePhotoUrl = finalUrl;
           state.config.aboutSpacePhotoCaption = capVal;
           saveState();
@@ -7166,6 +7356,7 @@
             syncWithSheets('update_config', { key: 'ABOUT_SPACE_PHOTO_URL', value: finalUrl }, true),
             syncWithSheets('update_config', { key: 'ABOUT_SPACE_PHOTO_CAPTION', value: capVal }, true)
           ]).catch(() => {});
+          markConfigSaved();
           if (stEl) stEl.textContent = '✅ Foto activa en "Sobre Nosotros"';
           showToast('📸 ¡Foto de tu espacio publicada en "Sobre Nosotros"!', 'success');
         });
@@ -8479,18 +8670,52 @@
     const quoteSearch = document.getElementById('quotes-search-input');
     if (quoteSearch) quoteSearch.addEventListener('input', (e) => renderAdminQuotes(e.target.value));
 
-    // Impresión Cotizaciones
+    // Impresión Cotizaciones / Nota de Entrega
     const btnPrintQuote = document.getElementById('btn-print-quote');
-    if (btnPrintQuote) btnPrintQuote.addEventListener('click', () => window.print());
+    if (btnPrintQuote) {
+      btnPrintQuote.addEventListener('click', () => {
+        document.body.classList.add('printing-admin-quote-only');
+        window.print();
+        window.addEventListener('afterprint', () => {
+          document.body.classList.remove('printing-admin-quote-only');
+        }, { once: true });
+        setTimeout(() => {
+          document.body.classList.remove('printing-admin-quote-only');
+        }, 2000);
+      });
+    }
 
     const btnQuoteSendWa = document.getElementById('btn-quote-send-wa');
     if (btnQuoteSendWa) {
       btnQuoteSendWa.addEventListener('click', () => {
+        const ctx = activeQuoteModalContext;
+        if (ctx && ctx.isReceipt) {
+          const itemsLines = (ctx.items || []).map(it => {
+            const q = Number(it.qty || it.quantity || 1);
+            const p = Number(it.precio !== undefined ? it.precio : (it.precioUSD || 0));
+            const totUsd = Number(it.total !== undefined ? it.total : (q * p));
+            const label = it.tono ? `${it.nombre} (${it.tono})` : it.nombre;
+            return `• ${q}x ${label} (${formatBsVE(totUsd * ctx.rate)} · Ref. $${totUsd.toFixed(2)})`;
+          }).join('\n');
+          const msg =
+            `🧾 *TIENDAS YOLO® — NOTA DE ENTREGA*\n` +
+            `🏢 *RIF:* J-503390468\n` +
+            `🔖 *Nota:* #${ctx.quoteId}\n` +
+            `📅 *Fecha:* ${ctx.dateStr}\n` +
+            `👤 *Cliente:* ${ctx.clientName}\n` +
+            `🚚 *Modalidad:* ${ctx.modalityLabel}\n` +
+            `💳 *Pago:* ${ctx.payAcc}${ctx.refClean ? ' (Ref. ' + ctx.refClean + ')' : ''}\n` +
+            (itemsLines ? `📦 *Insumos:*\n${itemsLines}\n` : '') +
+            `💎 *TOTAL:* ${formatBsVE(ctx.grandTotalBs)} (Ref. $${ctx.grandTotalUSD.toFixed(2)})\n` +
+            `_Gracias por preferir a Tiendas Yolo®_`;
+          window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+          return;
+        }
         const qId = document.getElementById('print-quote-id').textContent;
         const cName = document.getElementById('print-client-name').textContent;
         const tBs = document.getElementById('print-quote-grand-bs').textContent;
         const tUSD = document.getElementById('print-quote-grand-usd').textContent;
-        const text = encodeURIComponent(`✨ *TIENDAS YOLO® — COTIZACIÓN FORMAL*\n📄 *ID:* ${qId}\n👤 *Cliente:* ${cName}\n💎 *TOTAL:* ${tBs} (${tUSD})\n_Validez: 7 días continuos. Delivery en Maracaibo según dirección de entrega._`);
+        const text = encodeURIComponent(`✨ *TIENDAS YOLO® — COTIZACIÓN FORMAL*\n🏢 *RIF:* J-503390468\n📄 *ID:* ${qId}\n👤 *Cliente:* ${cName}\n💎 *TOTAL:* ${tBs} (${tUSD})\n_Validez: 7 días continuos. Delivery en Maracaibo según dirección de entrega._`);
         window.open(`https://wa.me/?text=${text}`, '_blank');
       });
     }
@@ -8526,6 +8751,7 @@
 
         const text = encodeURIComponent(
           `🧾 *TIENDAS YOLO® — CIERRE DE CAJA (REPORTE Z)*\n` +
+          `🏢 *RIF:* J-503390468\n` +
           `📅 *Fecha:* ${rzDate}\n\n` +
           `💵 *Efectivo $:* ${rzCash}\n` +
           `📲 *Pago Móvil Bs:* ${rzPmBs} (${rzPmUsd})\n` +
@@ -8546,6 +8772,7 @@
     if (btnSaveSheets) {
       btnSaveSheets.addEventListener('click', () => {
         const url = document.getElementById('cfg-sheets-api-url').value.trim();
+        markConfigSaved();
         state.config.sheetsApiUrl = url || DEFAULT_SHEETS_URL;
         saveState();
         updateCloudIndicator();
@@ -8613,6 +8840,7 @@
       btnSaveComm.addEventListener('click', async () => {
         const waVal = document.getElementById('cfg-whatsapp') ? document.getElementById('cfg-whatsapp').value.trim() : '';
         const annVal = document.getElementById('cfg-top-announcement') ? document.getElementById('cfg-top-announcement').value.trim() : '';
+        markConfigSaved();
         state.config.whatsappNumber = waVal || '584146553430';
         state.config.deliveryPerKm = 0.50;
         state.config.cashDiscountPercent = 0;
@@ -8635,9 +8863,10 @@
             syncWithSheets('update_config', { key: 'TOP_ANNOUNCEMENT', value: state.config.topAnnouncement || '' }, true)
           ]);
           if ((r1 && r1.success) || (r2 && r2.success)) {
+            markConfigSaved();
             showToast('💾 Parámetros y anuncio superior guardados en la nube.', 'success');
           } else {
-            showToast('💾 Parámetros guardados localmente (sin conexión a la nube en este momento).', 'info');
+            showToast('⚠️ Error al guardar en la nube; verifica conexión e intenta de nuevo.', 'error');
           }
         } finally {
           btnSaveComm.disabled = false;
@@ -8708,22 +8937,6 @@
         } else {
           showToast(`⚠️ No se pudo actualizar el PIN en el servidor: ${(res && res.error) || 'Verifica tu conexión y Code.gs v3.0.'}`, 'error');
         }
-      });
-    }
-
-    // Guardar Reglas del Club de Clientes VIP (Dueños)
-    const btnSaveVip = document.getElementById('btn-save-vip-config');
-    if (btnSaveVip) {
-      btnSaveVip.addEventListener('click', () => {
-        const vipActive = document.getElementById('cfg-vip-active').value === 'true';
-        const vipMinOrders = parseInt(document.getElementById('cfg-vip-min-orders').value, 10) || 5;
-        const vipDiscountPercent = parseFloat(document.getElementById('cfg-vip-discount-percent').value) || 10;
-
-        state.config.vipClubActive = vipActive;
-        state.config.vipMinOrders = vipMinOrders;
-        state.config.vipDiscountPercent = vipDiscountPercent;
-        saveState();
-        showToast("👑 Reglas del Club de Clientes VIP guardadas con éxito.", "success");
       });
     }
 
@@ -8876,6 +9089,7 @@
         }
         const finalStr = cleaned.join(', ');
         if (inp) inp.value = finalStr;
+        markConfigSaved();
         state.config.orderAlertEmails = finalStr;
         saveState();
 
@@ -8885,11 +9099,12 @@
         try {
           const res = await syncWithSheets('update_config', { key: 'ORDER_ALERT_EMAILS', value: finalStr }, true);
           if (res && res.success) {
+            markConfigSaved();
             showToast(finalStr
               ? `📧 Correos de aviso guardados en la nube (${cleaned.length}).`
               : '📧 Aviso por correo desactivado en la nube.', 'success');
           } else {
-            showToast('⚠️ Guardado localmente; no se pudo sincronizar con la nube ahora.', 'info');
+            showToast(`⚠️ Error al guardar correos en la nube: ${(res && (res.error || res.message)) || 'sin conexión'}.`, 'error');
           }
         } finally {
           btnSaveAlertEmails.disabled = false;
@@ -9177,23 +9392,29 @@
     });
 
     // =========================================================================
-    // GUARDAR CUENTAS DE PAGO SINCRONIZADAS EN GOOGLE SHEETS (v38.3 + Code.gs v3.2)
+    // GUARDAR CUENTAS DE PAGO SINCRONIZADAS EN GOOGLE SHEETS (v38.4 + Code.gs v3.2)
     // =========================================================================
     const btnSavePayments = document.getElementById('btn-save-payments-config');
     if (btnSavePayments) {
       btnSavePayments.addEventListener('click', async () => {
         const paymentSettings = {
-          pmBank: document.getElementById('cfg-pm-bank') ? document.getElementById('cfg-pm-bank').value.trim() : 'Banesco (0134)',
-          pmId: document.getElementById('cfg-pm-id') ? document.getElementById('cfg-pm-id').value.trim() : 'V-28123456',
-          pmPhone: document.getElementById('cfg-pm-phone') ? document.getElementById('cfg-pm-phone').value.trim() : '0414-6553430',
-          binanceId: document.getElementById('cfg-binance-id') ? document.getElementById('cfg-binance-id').value.trim() : '829140291',
-          binanceEmail: document.getElementById('cfg-binance-email') ? document.getElementById('cfg-binance-email').value.trim() : 'pagos@tiendasyolo.com',
-          zelleEmail: document.getElementById('cfg-zelle-email') ? document.getElementById('cfg-zelle-email').value.trim() : 'tiendasyolove@gmail.com',
-          cashNotes: document.getElementById('cfg-cash-notes') ? document.getElementById('cfg-cash-notes').value.trim() : 'Solo billetes en buen estado.'
+          pmBank: document.getElementById('cfg-pm-bank') ? document.getElementById('cfg-pm-bank').value.trim() : '',
+          pmId: document.getElementById('cfg-pm-id') ? document.getElementById('cfg-pm-id').value.trim() : '',
+          pmPhone: document.getElementById('cfg-pm-phone') ? document.getElementById('cfg-pm-phone').value.trim() : '',
+          binanceId: document.getElementById('cfg-binance-id') ? document.getElementById('cfg-binance-id').value.trim() : '',
+          binanceEmail: document.getElementById('cfg-binance-email') ? document.getElementById('cfg-binance-email').value.trim() : '',
+          zelleEmail: document.getElementById('cfg-zelle-email') ? document.getElementById('cfg-zelle-email').value.trim() : '',
+          cashNotes: document.getElementById('cfg-cash-notes') ? document.getElementById('cfg-cash-notes').value.trim() : ''
         };
+        markConfigSaved();
         localStorage.setItem('ty_payment_settings', JSON.stringify(paymentSettings));
         state.config.paymentSettings = paymentSettings;
-        state.config.paymentInfo = `${paymentSettings.pmBank} | ${paymentSettings.pmId} | ${paymentSettings.pmPhone} | Binance ID: ${paymentSettings.binanceId}`;
+        state.config.paymentInfo = [
+          paymentSettings.pmBank,
+          paymentSettings.pmId,
+          paymentSettings.pmPhone,
+          paymentSettings.binanceId ? `Binance ID: ${paymentSettings.binanceId}` : ''
+        ].filter(Boolean).join(' | ');
         saveState();
 
         const prevTxt = btnSavePayments.textContent;
@@ -9205,10 +9426,20 @@
             value: JSON.stringify(paymentSettings)
           }, true);
           if (res && res.success) {
+            markConfigSaved();
+            if (document.getElementById('cfg-pm-id')) document.getElementById('cfg-pm-id').value = paymentSettings.pmId;
+            if (document.getElementById('cfg-pm-phone')) document.getElementById('cfg-pm-phone').value = paymentSettings.pmPhone;
+            if (document.getElementById('cfg-binance-id')) document.getElementById('cfg-binance-id').value = paymentSettings.binanceId;
+            if (document.getElementById('cfg-binance-email')) document.getElementById('cfg-binance-email').value = paymentSettings.binanceEmail;
+            if (document.getElementById('cfg-zelle-email')) document.getElementById('cfg-zelle-email').value = paymentSettings.zelleEmail;
+            if (document.getElementById('cfg-cash-notes')) document.getElementById('cfg-cash-notes').value = paymentSettings.cashNotes;
             showToast('✅ Cuentas de pago guardadas y sincronizadas en la nube para todos tus clientes.', 'success');
           } else {
-            showToast('💾 Guardado localmente; verifica conexión o Code.gs v3.2 para sincronizar con la nube.', 'info');
+            const errMsg = (res && (res.error || res.message)) || 'No se recibió confirmación del servidor';
+            showToast(`⚠️ Error al guardar en la nube: ${errMsg}. Verifica tu conexión o vuelve a iniciar sesión.`, 'error');
           }
+        } catch (err) {
+          showToast(`⚠️ Error al guardar cuentas en la nube: ${err && err.message ? err.message : 'Fallo de red'}`, 'error');
         } finally {
           btnSavePayments.disabled = false;
           btnSavePayments.textContent = prevTxt;
