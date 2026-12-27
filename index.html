@@ -12,16 +12,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Administrador">
-  <link rel="icon" type="image/png" href="favicon.png?v=38.1">
-  <link rel="apple-touch-icon" href="icon-192.png?v=38.1">
-  <link rel="manifest" href="manifest-admin.webmanifest?v=38.1">
+  <link rel="icon" type="image/png" href="favicon.png?v=38.2">
+  <link rel="apple-touch-icon" href="icon-192.png?v=38.2">
+  <link rel="manifest" href="manifest-admin.webmanifest?v=38.2">
 
   <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=20261226_v38_1">
+  <link rel="stylesheet" href="styles.css?v=20261226_v38_2">
   <style>
     /* Estilos Luxury Backoffice Tiendas Yolo */
     :root {
@@ -440,7 +440,7 @@
       transition: width 0.5s ease;
     }
 
-    /* Manicuristas CRM Cards */
+    /* Clientes CRM Cards */
     .crm-banner-info {
       background: linear-gradient(135deg, rgba(112, 26, 73, 0.08), rgba(212, 122, 148, 0.12));
       border: 1px solid var(--border-rose);
@@ -637,6 +637,12 @@
         <span id="admin-profile-name">👤 Moisés González (Admin)</span>
       </div>
 
+      <!-- Alertas en Tiempo Real de Nuevos Pedidos -->
+      <button type="button" class="admin-circle-btn admin-alert-bell-btn" id="btn-topbar-order-alerts" title="🔔 Alertas de nuevos pedidos (Toca para configurar o probar)">
+        <span id="topbar-alert-bell-icon">🔔</span>
+        <span class="alert-bell-dot" id="topbar-alert-bell-dot"></span>
+      </button>
+
       <!-- Forzar Actualización en Dispositivos PWA -->
       <button type="button" class="admin-circle-btn" id="btn-topbar-force-refresh" title="🔄 Forzar Actualización y Limpiar Caché en Clientes">
         🔄
@@ -654,6 +660,21 @@
 
     </div>
   </header>
+
+  <!-- BANNER FLOTANTE DE ALERTA EN TIEMPO REAL DE NUEVO PEDIDO (v38.2) -->
+  <div id="admin-new-order-banner" class="admin-new-order-banner" role="alert" aria-live="assertive" style="display:none;">
+    <div class="new-order-banner-inner">
+      <div class="new-order-banner-icon">🛍️</div>
+      <div class="new-order-banner-text">
+        <div class="new-order-banner-title" id="new-order-banner-title">¡Nuevo pedido recibido!</div>
+        <div class="new-order-banner-meta" id="new-order-banner-meta">#PEDIDO · Cliente · Bs. 0,00 (Ref. $0.00)</div>
+      </div>
+      <div class="new-order-banner-actions">
+        <button type="button" class="btn-banner-view-order" id="btn-banner-view-new-order">📦 Ver Pedido</button>
+        <button type="button" class="btn-banner-close-order" id="btn-banner-dismiss-new-order" aria-label="Cerrar aviso">✕</button>
+      </div>
+    </div>
+  </div>
 
   <!-- =================================================================== -->
   <!-- BARRA DE SUB-MÓDULOS ADMINISTRATIVOS -->
@@ -687,7 +708,7 @@
     </button>
     <button type="button" class="admin-tab-btn" data-tab="admin-clients">
       <span>👥</span>
-      <span>Manicuristas (CRM)</span>
+      <span>Clientes (CRM)</span>
     </button>
     <button type="button" class="admin-tab-btn" data-tab="admin-guide">
       <span>🎓</span>
@@ -894,7 +915,7 @@
           <h3 class="sales-hero-title">🧾 Registro de Ventas Efectivas</h3>
           <p class="sales-hero-desc">
             Anota aquí las ventas que concretes por WhatsApp, teléfono, Instagram o en persona (fuera de la tienda web).
-            Al guardar una venta, el sistema <strong>descuenta el stock automáticamente</strong>, registra el ingreso en tu <strong>Caja / Libro Diario</strong> y actualiza el historial de la clienta.
+            Al guardar una venta, el sistema <strong>descuenta el stock automáticamente</strong>, registra el ingreso en tu <strong>Caja / Libro Diario</strong> y actualiza el historial del cliente.
           </p>
         </div>
         <div class="sales-hero-actions">
@@ -982,7 +1003,7 @@
           </label>
         </div>
         <div class="search-micro-box wide-search">
-          <input type="text" id="sales-search-input" placeholder="Buscar por clienta, producto, pago o folio...">
+          <input type="text" id="sales-search-input" placeholder="Buscar por cliente, producto, pago o folio...">
         </div>
       </div>
 
@@ -1000,7 +1021,7 @@
               <tr>
                 <th>Fecha</th>
                 <th>Folio / Canal</th>
-                <th>Clienta</th>
+                <th>Cliente</th>
                 <th>Productos Vendidos</th>
                 <th>Pago</th>
                 <th>Total Venta</th>
@@ -1056,7 +1077,7 @@
               <tr>
                 <th>ID</th>
                 <th>Fecha</th>
-                <th>Manicurista / Salón</th>
+                <th>Cliente / Estudio</th>
                 <th>Teléfono</th>
                 <th>Insumos</th>
                 <th>Total Bs.</th>
@@ -1305,31 +1326,31 @@
       </div>
     </div>
 
-    <!-- SUB-VISTA 6: CLIENTES Y MANICURISTAS (CRM) -->
+    <!-- SUB-VISTA 6: CLIENTES (CRM) -->
     <div id="subtab-admin-clients" class="admin-subtab-content" style="display:none;">
       
       <!-- BANNER EXPLICATIVO DEL CRM -->
       <div class="crm-banner-info">
         <div>
           <h4 style="font-family:var(--font-serif); font-size:1.15rem; color:var(--ty-primary); margin-bottom:4px;">
-            💎 Club VIP de Manicuristas & Salones de Belleza
+            💎 Club de Clientes VIP
           </h4>
           <p style="font-size:0.86rem; color:var(--text-secondary); max-width:680px;">
-            Este CRM registra automáticamente a las clientas que abren cuenta en la tienda web y a las manicuristas de mostrador. Puedes consultar su historial de compras, asignarles niveles de descuento preferencial (5%, 10%, 15%) y contactarlas directo a su WhatsApp con un solo clic.
+            Este CRM registra automáticamente a los clientes que abren cuenta en la tienda web. Puedes consultar su historial de compras, asignarles niveles de descuento preferencial (5%, 10%, 15%) y contactarlos directo a su WhatsApp con un solo clic.
           </p>
         </div>
-        <button class="btn-primary" id="btn-new-client-crm">+ Registrar Manicurista</button>
+        <button class="btn-primary" id="btn-new-client-crm">+ Registrar Cliente</button>
       </div>
 
       <div class="module-action-bar">
         <div class="filters-row" id="crm-filters-container">
-          <button class="filter-pill active" data-crm-filter="all">🌸 Todas (<span id="crm-count-all">0</span>)</button>
+          <button class="filter-pill active" data-crm-filter="all">🌸 Todos (<span id="crm-count-all">0</span>)</button>
           <button class="filter-pill" data-crm-filter="active">⚡ Con Pedido Activo (<span id="crm-count-active">0</span>)</button>
-          <button class="filter-pill" data-crm-filter="vip">💎 Manicuristas VIP (<span id="crm-count-vip">0</span>)</button>
+          <button class="filter-pill" data-crm-filter="vip">💎 Clientes VIP (<span id="crm-count-vip">0</span>)</button>
           <button class="filter-pill" data-crm-filter="history">📜 Con Historial (<span id="crm-count-history">0</span>)</button>
         </div>
         <div class="search-micro-box wide-search">
-          <input type="text" id="clients-search-input" placeholder="Buscar manicurista por nombre, salón, WhatsApp o zona...">
+          <input type="text" id="clients-search-input" placeholder="Buscar clientes por nombre, estudio, WhatsApp o zona...">
         </div>
       </div>
 
@@ -1353,7 +1374,7 @@
             <div class="guide-step-badge">1</div>
             <h4 class="guide-card-title">🧾 Registro de Ventas (WhatsApp / Tlf / Presencial)</h4>
             <p class="guide-card-text">
-              Abre la pestaña <strong>🧾 Registro de Ventas</strong> y pulsa <strong>➕ Registrar Venta Directa</strong>. Elige a la clienta (o escribe su nombre para guardarla), agrega los insumos que llevó, selecciona el método de pago y guarda. El sistema <strong>descuenta el stock automáticamente</strong>, registra el cobro en tu Caja y te deja filtrar tus ventas por día, semana, mes o rango personalizado.
+              Abre la pestaña <strong>🧾 Registro de Ventas</strong> y pulsa <strong>➕ Registrar Venta Directa</strong>. Elige al cliente (o escribe su nombre para guardarlo), agrega los insumos que llevó, selecciona el método de pago y guarda. El sistema <strong>descuenta el stock automáticamente</strong>, registra el cobro en tu Caja y te deja filtrar tus ventas por día, semana, mes o rango personalizado.
             </p>
           </div>
 
@@ -1391,9 +1412,9 @@
 
           <div class="admin-guide-card">
             <div class="guide-step-badge">6</div>
-            <h4 class="guide-card-title">💎 Fidelización de Manicuristas</h4>
+            <h4 class="guide-card-title">💎 Fidelización de Clientes</h4>
             <p class="guide-card-text">
-              En <strong>Manicuristas (CRM)</strong> mantén el contacto con los salones de belleza y academias de Maracaibo. Cuando acumulan más de 5 pedidos, puedes otorgarles categoría VIP para que disfruten de precios especiales en lote.
+              En <strong>Clientes (CRM)</strong> mantén el contacto con tus clientes frecuentes, estudios y academias de Maracaibo. Cuando acumulan más de 5 pedidos, puedes otorgarles categoría VIP para que disfruten de precios especiales.
             </p>
           </div>
 
@@ -1683,12 +1704,52 @@
           </div>
         </div>
 
-        <!-- REGLAS DEL CLUB MANICURISTA VIP (CONFIGURACIÓN PROPIETARIOS) -->
+        <!-- ALERTAS EN TIEMPO REAL DE NUEVOS PEDIDOS (v38.2) -->
+        <div class="settings-card" id="card-order-alerts-settings" style="border: 2px solid rgba(16, 185, 129, 0.35); background: linear-gradient(to bottom right, var(--bg-surface), var(--bg-subtle));">
+          <div class="card-icon-title">
+            <span class="card-icon">🔔</span>
+            <div>
+              <h4 class="card-heading" style="color:var(--ty-primary);">Alertas de Nuevos Pedidos</h4>
+              <p class="card-subheading">Recibe aviso visual, sonido, vibración y notificación en este dispositivo al llegar una compra web (revisión automática cada 30 s) + aviso opcional por correo cuando la app esté cerrada.</p>
+            </div>
+          </div>
+
+          <div class="alert-settings-status-row">
+            <span style="font-size:0.82rem; font-weight:700; color:var(--text-secondary);">Estado de notificaciones en este dispositivo:</span>
+            <span id="cfg-alert-perm-status" class="alert-perm-pill">⏳ Pendiente de activar</span>
+          </div>
+
+          <div class="alert-settings-controls">
+            <button type="button" class="btn-primary" id="btn-enable-order-notifications">
+              🔔 Activar Notificaciones en este Teléfono
+            </button>
+            <label class="alert-sound-toggle-pill" for="cfg-alert-sound-toggle">
+              <input type="checkbox" id="cfg-alert-sound-toggle" checked>
+              <span>🔊 Sonido de alerta</span>
+            </label>
+            <button type="button" class="btn-secondary" id="btn-test-order-alert">
+              🧪 Probar Alerta
+            </button>
+          </div>
+
+          <div class="form-group" style="margin-top:14px; padding-top:14px; border-top:1px dashed var(--border-light);">
+            <label for="cfg-order-alert-emails" class="form-label">📧 Correos para Aviso Instantáneo (App cerrada):</label>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input type="text" id="cfg-order-alert-emails" class="form-input" style="flex:1; min-width:220px;" placeholder="Ej: carlos@gmail.com, iyasely@gmail.com">
+              <button type="button" class="btn-primary" id="btn-save-alert-emails" style="white-space:nowrap;">💾 Guardar Correos</button>
+            </div>
+            <small style="color:var(--text-muted); font-size:0.75rem; display:block; margin-top:5px;">
+              Opcional (máx. 5 correos separados por coma). Cuando entre un pedido desde la tienda web, el servidor enviará un resumen instantáneo al correo aunque el teléfono esté bloqueado.
+            </small>
+          </div>
+        </div>
+
+        <!-- REGLAS DEL CLUB DE CLIENTES VIP (CONFIGURACIÓN PROPIETARIOS) -->
         <div class="settings-card" style="border: 2px solid var(--border-rose); background: linear-gradient(to bottom right, var(--bg-surface), var(--bg-subtle));">
           <div class="card-icon-title">
             <span class="card-icon">👑</span>
             <div>
-              <h4 class="card-heading" style="color:var(--ty-primary);">Reglas del Club Manicurista VIP</h4>
+              <h4 class="card-heading" style="color:var(--ty-primary);">Reglas del Club de Clientes VIP</h4>
               <p class="card-subheading">Control exclusivo para los dueños: define los requisitos de lealtad y el porcentaje de descuento automático.</p>
             </div>
           </div>
@@ -1704,7 +1765,7 @@
             <div class="form-group">
               <label for="cfg-vip-min-orders" class="form-label">Pedidos Mínimos para ser VIP:</label>
               <input type="number" id="cfg-vip-min-orders" class="form-input" value="5" min="1" step="1">
-              <small style="color:var(--text-muted); font-size:0.75rem;">Clientas con esta cantidad de pedidos acceden al estatus VIP.</small>
+              <small style="color:var(--text-muted); font-size:0.75rem;">Clientes con esta cantidad de pedidos acceden al estatus VIP.</small>
             </div>
             <div class="form-group">
               <label for="cfg-vip-discount-percent" class="form-label">% Descuento VIP en Compras:</label>
@@ -1722,7 +1783,7 @@
             <span class="card-icon">💳</span>
             <div>
               <h4 class="card-heading">Cuentas & Métodos de Pago Oficiales</h4>
-              <p class="card-subheading">Configura los datos bancarios y billeteras digitales que verán las clientas al pagar.</p>
+              <p class="card-subheading">Configura los datos bancarios y billeteras digitales que verán los clientes al pagar.</p>
             </div>
           </div>
 
@@ -1811,7 +1872,7 @@
 
           <div class="form-group">
             <label for="cfg-banner-title" class="form-label">Título Principal del Banner:</label>
-            <input type="text" id="cfg-banner-title" class="form-input" value="Insumos Profesionales para Manicuristas de Alto Nivel">
+            <input type="text" id="cfg-banner-title" class="form-input" value="Insumos para uñas, belleza y cuidado personal">
           </div>
 
           <div class="form-group">
@@ -1890,7 +1951,7 @@
         <form id="form-create-quote">
           <div class="form-grid-2">
             <div class="form-group">
-              <label for="qb-client-name" class="form-label">Nombre de la Clienta / Salón: *</label>
+              <label for="qb-client-name" class="form-label">Nombre del Cliente / Estudio: *</label>
               <input type="text" id="qb-client-name" class="form-input" placeholder="Ej: Nails Studio Glow" required>
             </div>
             <div class="form-group">
@@ -1997,18 +2058,18 @@
         <form id="form-direct-sale">
           <input type="hidden" id="ds-edit-order-id" value="">
 
-          <!-- PASO 1: CLIENTA Y CANAL -->
+          <!-- PASO 1: CLIENTE Y CANAL -->
           <div class="ds-section-card">
             <div class="ds-section-heading">
               <span class="ds-step-num">1</span>
-              <span>Datos de la Clienta y Canal</span>
+              <span>Datos del Cliente y Canal</span>
             </div>
 
             <div class="form-grid-2">
               <div class="form-group" style="margin-bottom:10px;">
-                <label for="ds-client-select" class="form-label">Clienta registrada (opcional):</label>
+                <label for="ds-client-select" class="form-label">Cliente registrado (opcional):</label>
                 <select id="ds-client-select" class="select-styled">
-                  <option value="">-- Nueva clienta / Escribir abajo --</option>
+                  <option value="">-- Nuevo cliente / Escribir abajo --</option>
                 </select>
               </div>
               <div class="form-group" style="margin-bottom:10px;">
@@ -2019,7 +2080,7 @@
 
             <div class="form-grid-3">
               <div class="form-group" style="margin-bottom:8px;">
-                <label for="ds-client-name" class="form-label">Nombre de la Clienta: *</label>
+                <label for="ds-client-name" class="form-label">Nombre del Cliente: *</label>
                 <input type="text" id="ds-client-name" class="form-input" placeholder="Ej: María Pérez" required>
               </div>
               <div class="form-group" style="margin-bottom:8px;">
@@ -2040,7 +2101,7 @@
             </div>
 
             <div class="form-group" style="margin-bottom:0;">
-              <label for="ds-client-salon" class="form-label" style="font-size:0.78rem;">Salón / Zona (opcional — se guarda automáticamente en tu directorio de clientas):</label>
+              <label for="ds-client-salon" class="form-label" style="font-size:0.78rem;">Estudio / Zona (opcional — se guarda automáticamente en tu directorio de clientes):</label>
               <input type="text" id="ds-client-salon" class="form-input" placeholder="Ej: Studio Bella Vista · Maracaibo">
             </div>
           </div>
@@ -2303,7 +2364,7 @@
 
       <div class="report-z-sheet" id="printable-report-z">
         <h3>TIENDAS YOLO®</h3>
-        <p class="center-text">Insumos para uñas y todo para la manicurista</p>
+        <p class="center-text">Insumos para uñas, belleza y cuidado personal</p>
         <p class="center-text">CIERRE DE CAJA DIARIO — REPORTE Z</p>
         <p class="center-text">Maracaibo, Zulia</p>
         <div class="divider-line"></div>
@@ -2421,22 +2482,22 @@
 
           <div class="form-group">
             <label for="fin-description" class="form-label">Descripción: *</label>
-            <input type="text" id="fin-description" class="form-input" placeholder="Ej: Venta de lote de geles y bases rubber a clienta" required>
+            <input type="text" id="fin-description" class="form-input" placeholder="Ej: Venta de lote de insumos a cliente" required>
           </div>
 
-          <!-- ADJUDICACIÓN DE VENTA INTERNA A CLIENTA (CRM / WHATSAPP) -->
+          <!-- ADJUDICACIÓN DE VENTA INTERNA A CLIENTE (CRM / WHATSAPP) -->
           <div class="form-group" id="fin-client-section" style="background:var(--bg-subtle); padding:12px; border-radius:var(--radius-sm); border:1px solid var(--border-color); margin-bottom:14px;">
             <label for="fin-client-select" class="form-label" style="display:flex; justify-content:space-between; align-items:center;">
-              <span>👤 Adjudicar Venta a Clienta / Manicurista (CRM):</span>
+              <span>👤 Adjudicar Venta a Cliente (CRM):</span>
               <button type="button" id="btn-toggle-quick-client" style="font-size:0.75rem; color:var(--ty-primary); cursor:pointer; background:none; border:none; text-decoration:underline; font-weight:700;">
-                + Registrar Nueva Clienta
+                + Registrar Nuevo Cliente
               </button>
             </label>
             <select id="fin-client-select" class="select-styled">
               <option value="">-- Venta General / Mostrador (Sin adjudicar) --</option>
             </select>
             <p style="font-size:0.72rem; color:var(--text-muted); margin-top:4px; margin-bottom:0;">
-              Al vincular la venta a una manicurista, se suma a su historial de compras y puntos VIP en el sistema y en Google Sheets.
+              Al vincular la venta a un cliente, se suma a su historial de compras y puntos VIP en el sistema y en Google Sheets.
             </p>
 
             <!-- SUB-FORMULARIO RÁPIDO PARA CREAR CLIENTA EN EL MOMENTO -->
@@ -2647,11 +2708,11 @@
     </div>
   </div>
 
-  <!-- MODAL 5: REGISTRAR NUEVA CLIENTA / MANICURISTA EN CRM -->
+  <!-- MODAL 5: REGISTRAR NUEVO CLIENTE EN CRM -->
   <div class="modal-overlay" id="modal-client-entry" style="display:none;">
     <div class="modal-window" style="max-width:500px;">
       <div class="modal-header">
-        <h3 class="modal-title">👥 Registrar Manicurista / Salón</h3>
+        <h3 class="modal-title">👥 Registrar Cliente</h3>
         <button class="close-modal-btn" data-close-modal="modal-client-entry">✕</button>
       </div>
       <div class="modal-body">
@@ -2666,8 +2727,8 @@
           </div>
           <div class="form-grid-2">
             <div class="form-group">
-              <label for="crm-salon" class="form-label">Estudio / Salón:</label>
-              <input type="text" id="crm-salon" class="form-input" placeholder="Ej: Glow Nails Studio">
+              <label for="crm-salon" class="form-label">Empresa / Estudio (Opcional):</label>
+              <input type="text" id="crm-salon" class="form-input" placeholder="Ej: Glow Studio / Particular">
             </div>
             <div class="form-group">
               <label for="crm-zone" class="form-label">Zona en Maracaibo:</label>
@@ -2677,10 +2738,10 @@
           <div class="form-group">
             <label for="crm-tier" class="form-label">Nivel de Fidelidad / Descuento:</label>
             <select id="crm-tier" class="select-styled">
-              <option value="Manicurista Frecuente (5%)">Manicurista Frecuente (5% desc.)</option>
-              <option value="VIP Plata (10%)">VIP Plata (10% desc.)</option>
-              <option value="VIP Oro (15%)">VIP Oro (15% desc.)</option>
-              <option value="Academia / Distribuidor">Academia / Mayorista (15% desc.)</option>
+              <option value="Cliente Frecuente (5%)">Cliente Frecuente (5% desc.)</option>
+              <option value="Cliente VIP (10%)">Cliente VIP (10% desc.)</option>
+              <option value="Cliente Mayorista / VIP Pro (15%)">Cliente Mayorista / VIP Pro (15% desc.)</option>
+              <option value="Academia / Distribuidor">Academia / Distribuidor (15% desc.)</option>
             </select>
           </div>
 
@@ -2711,7 +2772,7 @@
             <img src="assets/logo-yolo.png" alt="Tiendas Yolo" class="quote-logo" onerror="this.onerror=null; this.src='logo-yolo.png'">
             <div class="quote-company-info">
               <h2 class="quote-company-name">TIENDAS YOLO®</h2>
-              <p class="quote-company-tagline">Insumos para uñas y todo para la manicurista</p>
+              <p class="quote-company-tagline">Insumos para uñas, belleza y cuidado personal</p>
               <p class="quote-company-sub">Maracaibo, Zulia — Venezuela | WhatsApp: 0414-6553430</p>
             </div>
           </div>
@@ -2724,11 +2785,11 @@
         </div>
 
         <div class="quote-client-info-box">
-          <h4 class="quote-box-title">DATOS DE LA CLIENTA / SALÓN:</h4>
+          <h4 class="quote-box-title">DATOS DEL CLIENTE:</h4>
           <div class="quote-client-grid">
-            <p><strong>Manicurista / Contacto:</strong> <span id="print-client-name">-</span></p>
+            <p><strong>Cliente / Contacto:</strong> <span id="print-client-name">-</span></p>
             <p><strong>Teléfono WhatsApp:</strong> <span id="print-client-phone">-</span></p>
-            <p><strong>Estudio / Salón:</strong> <span id="print-client-salon">-</span></p>
+            <p><strong>Empresa / Estudio:</strong> <span id="print-client-salon">-</span></p>
             <p><strong>Ubicación:</strong> <span id="print-client-address">Maracaibo</span></p>
           </div>
         </div>
@@ -2786,12 +2847,20 @@
         <strong id="voucher-viewer-title" style="font-size:1rem; color:var(--text-main);">📸 Comprobante de Pago</strong>
         <button type="button" id="btn-close-voucher-viewer" style="background:none; border:none; font-size:1.5rem; cursor:pointer; color:var(--text-muted); line-height:1;">&times;</button>
       </div>
-      <div style="padding:16px; text-align:center; max-height:75vh; overflow-y:auto; background:#18181b;">
-        <img id="voucher-viewer-img" src="" alt="Comprobante" style="max-width:100%; max-height:65vh; border-radius:6px; object-fit:contain; box-shadow:0 4px 16px rgba(0,0,0,0.6);">
+      <div style="padding:16px; text-align:center; max-height:72vh; overflow-y:auto; background:#18181b;">
+        <img id="voucher-viewer-img" src="" alt="Comprobante" referrerpolicy="no-referrer" style="max-width:100%; max-height:62vh; border-radius:6px; object-fit:contain; box-shadow:0 4px 16px rgba(0,0,0,0.6);">
+        <div id="voucher-viewer-fallback" style="display:none; padding:26px 16px; color:#f4f4f5; font-size:0.88rem; line-height:1.5;">
+          <div style="font-size:2rem; margin-bottom:8px;">📄</div>
+          <p style="margin:0 0 8px;">No se pudo previsualizar la miniatura directamente en este navegador.</p>
+          <p style="margin:0; font-size:0.78rem; color:#d4d4d8;">Usa el botón <strong>🔗 Abrir en Google Drive</strong> abajo para ver el comprobante original en alta resolución.</p>
+        </div>
       </div>
-      <div style="padding:12px 18px; display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--border-light); background:var(--bg-subtle);">
+      <div style="padding:12px 18px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; border-top:1px solid var(--border-light); background:var(--bg-subtle);">
         <span id="voucher-viewer-ref" style="font-size:0.82rem; color:var(--text-secondary); font-weight:600;">Ref: -</span>
-        <button type="button" class="btn-secondary" id="btn-close-voucher-modal" style="padding:6px 14px; font-size:0.85rem;">Cerrar</button>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-left:auto;">
+          <a id="btn-voucher-open-drive" href="#" target="_blank" rel="noopener noreferrer" class="btn-primary" style="display:none; padding:6px 12px; font-size:0.82rem; text-decoration:none; align-items:center; gap:4px;">🔗 Abrir en Google Drive</a>
+          <button type="button" class="btn-secondary" id="btn-close-voucher-modal" style="padding:6px 14px; font-size:0.85rem;">Cerrar</button>
+        </div>
       </div>
     </div>
   </div>
@@ -2866,7 +2935,7 @@
         </div>
 
         <div class="share-privacy-note">
-          🔒 <strong>Privacidad garantizada:</strong> tanto este enlace como el Código QR apuntan únicamente a la tienda pública para clientas. Nunca exponen tu App Administrador ni tu información financiera.
+          🔒 <strong>Privacidad garantizada:</strong> tanto este enlace como el Código QR apuntan únicamente a la tienda pública para clientes. Nunca exponen tu App Administrador ni tu información financiera.
         </div>
       </div>
     </div>
@@ -2987,6 +3056,6 @@
   </div>
 
   <!-- SCRIPT PRIVADO DEL PANEL DE GESTIÓN -->
-  <script src="admin.js?v=20261226_v38_1"></script>
+  <script src="admin.js?v=20261226_v38_2"></script>
 </body>
 </html>
