@@ -12,16 +12,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Administrador">
-  <link rel="icon" type="image/png" href="favicon.png?v=38.2">
-  <link rel="apple-touch-icon" href="icon-192.png?v=38.2">
-  <link rel="manifest" href="manifest-admin.webmanifest?v=38.2">
+  <link rel="icon" type="image/png" href="favicon.png?v=38.3">
+  <link rel="apple-touch-icon" href="icon-192.png?v=38.3">
+  <link rel="manifest" href="manifest-admin.webmanifest?v=38.3">
 
   <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=20261226_v38_2">
+  <link rel="stylesheet" href="styles.css?v=20261226_v38_3">
   <style>
     /* Estilos Luxury Backoffice Tiendas Yolo */
     :root {
@@ -36,9 +36,9 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      position: sticky;
-      top: 0;
-      z-index: 1000;
+      position: relative;
+      top: auto;
+      z-index: 100;
       box-shadow: 0 4px 20px rgba(203, 91, 149, 0.28);
       border-bottom: 2px solid var(--ty-pastel-light);
     }
@@ -134,9 +134,9 @@
         font-size: 0.95rem;
       }
       .admin-subnav-bar {
-        position: sticky;
-        top: 0;
-        z-index: 800;
+        position: relative;
+        top: auto;
+        z-index: 80;
         overflow-x: auto;
         flex-wrap: nowrap;
         -webkit-overflow-scrolling: touch;
@@ -244,7 +244,7 @@
       color: #0369a1;
     }
 
-    /* Sub-nav Administrativo */
+    /* Sub-nav Administrativo (sin position:sticky para máximo espacio visual v38.3) */
     .admin-subnav-bar {
       display: flex;
       gap: 6px;
@@ -252,9 +252,9 @@
       padding: 12px 20px;
       background: var(--bg-surface);
       border-bottom: 1px solid var(--border-light);
-      position: sticky;
-      top: var(--admin-topbar-h);
-      z-index: 900;
+      position: relative;
+      top: auto;
+      z-index: 90;
       box-shadow: var(--shadow-sm);
     }
     .admin-tab-btn {
@@ -301,54 +301,16 @@
       color: #fdf6f9;
     }
 
-    /* PIN Lock */
+    /* PIN Lock (Estilos editoriales principales viven en styles.css v38.3) */
     .pin-lock-overlay {
       position: fixed;
       inset: 0;
-      background: rgba(15, 4, 10, 0.96);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
       z-index: 99999;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 20px;
-    }
-    .pin-box {
-      background: var(--bg-surface);
-      border: 1px solid var(--border-rose);
-      border-radius: var(--radius-lg);
-      padding: 36px 30px;
-      max-width: 380px;
-      width: 100%;
-      text-align: center;
-      box-shadow: var(--shadow-lg), 0 0 30px rgba(112, 26, 73, 0.25);
-    }
-    .pin-logo {
-      width: 72px;
-      height: 72px;
-      border-radius: 50%;
-      margin: 0 auto 14px;
-      border: 3px solid var(--ty-rose-gold);
-      box-shadow: 0 4px 16px rgba(212, 122, 148, 0.4);
-    }
-    .pin-input {
-      font-size: 2rem;
-      letter-spacing: 0.35em;
-      text-align: center;
-      width: 100%;
-      padding: 12px;
-      margin: 18px 0;
-      background: var(--bg-subtle);
-      border: 2px solid var(--border-rose);
-      border-radius: var(--radius-md);
-      color: var(--text-primary);
-      font-weight: 800;
-    }
-    .pin-input:focus {
-      outline: none;
-      border-color: var(--ty-primary);
-      box-shadow: 0 0 0 4px rgba(112, 26, 73, 0.2);
+      padding: 18px 14px;
+      overflow-y: auto;
     }
 
     /* Finanzas Multi-Divisa Cards */
@@ -527,45 +489,109 @@
 <body class="theme-light">
 
   <!-- =================================================================== -->
-  <!-- PANTALLA DE SEGURIDAD / PIN DE ACCESO AL BACKOFFICE -->
+  <!-- PANTALLA DE SEGURIDAD / LOGIN EDITORIAL PREMIUM (v38.3) -->
   <!-- =================================================================== -->
   <div id="pin-lock-modal" class="pin-lock-overlay" style="display:none;">
-    <div class="pin-box">
-      <img src="logo-yolo.png?v=16" alt="Tiendas Yolo" class="pin-logo" onerror="this.onerror=null; this.src='assets/logo-yolo.png'">
-      <h3 style="font-family:var(--font-serif); font-size:1.4rem; color:var(--ty-primary); margin-bottom:4px;">Tiendas Yolo®</h3>
-      <p style="font-size:0.86rem; color:var(--text-secondary); margin-bottom:14px;">
-        Acceso Seguro al Panel de Gestión & Finanzas.<br>
-        Selecciona tu usuario e ingresa tu PIN:
-      </p>
+    <div class="pin-box login-card-editorial">
+      <!-- Barra superior de utilidad: versión + tema claro/oscuro -->
+      <div class="login-top-utility">
+        <span class="login-ver-pill" id="login-version-badge">v38.3</span>
+        <button type="button" class="login-theme-btn" id="btn-login-toggle-theme" title="Cambiar entre Modo Claro y Modo Oscuro">
+          <span id="login-theme-icon">🌙</span>
+          <span id="login-theme-label">Oscuro</span>
+        </button>
+      </div>
 
-      <!-- SELECTOR DE USUARIO -->
-      <div style="margin-bottom:14px; text-align:left;">
-        <label for="select-admin-user" style="font-size:0.78rem; font-weight:700; color:var(--text-main); display:block; margin-bottom:5px;">
-          👤 Usuario:
-        </label>
-        <select id="select-admin-user" class="form-select" style="width:100%; padding:10px 12px; font-size:0.9rem; font-weight:600; border-radius:var(--radius-md);">
+      <div class="login-brand-head">
+        <img src="logo-yolo.png?v=16" alt="Tiendas Yolo" class="pin-logo" onerror="this.onerror=null; this.src='assets/logo-yolo.png'">
+        <h3 class="login-brand-title">Tiendas Yolo®</h3>
+        <p class="login-brand-sub">Panel de Gestión &amp; Finanzas</p>
+      </div>
+
+      <!-- SELECTOR TÁCTIL DE PERFIL (ALTO CONTRASTE CLARO & OSCURO) -->
+      <div class="login-section-block">
+        <label class="login-field-label" for="select-admin-user">👤 Selecciona tu perfil</label>
+        <div class="login-profile-grid" id="login-profile-grid" role="radiogroup" aria-label="Perfil de administrador">
+          <button type="button" class="login-profile-card is-selected" data-login-user="carlos" role="radio" aria-checked="true">
+            <span class="login-profile-avatar">👑</span>
+            <span class="login-profile-info">
+              <span class="login-profile-name">Carlos Morillo</span>
+              <span class="login-profile-role">Dueño · Fundador</span>
+            </span>
+            <span class="login-profile-meta">
+              <span class="login-profile-bio-tag" data-bio-tag="carlos" style="display:none;">👆 Huella</span>
+              <span class="login-profile-check" aria-hidden="true">✓</span>
+            </span>
+          </button>
+
+          <button type="button" class="login-profile-card" data-login-user="iyasely" role="radio" aria-checked="false">
+            <span class="login-profile-avatar">👑</span>
+            <span class="login-profile-info">
+              <span class="login-profile-name">Iyasely Beltran</span>
+              <span class="login-profile-role">Dueña · Fundadora</span>
+            </span>
+            <span class="login-profile-meta">
+              <span class="login-profile-bio-tag" data-bio-tag="iyasely" style="display:none;">👆 Huella</span>
+              <span class="login-profile-check" aria-hidden="true">✓</span>
+            </span>
+          </button>
+
+          <button type="button" class="login-profile-card" data-login-user="moises" role="radio" aria-checked="false">
+            <span class="login-profile-avatar">👤</span>
+            <span class="login-profile-info">
+              <span class="login-profile-name">Moisés González</span>
+              <span class="login-profile-role">Soporte Técnico &amp; Dev</span>
+            </span>
+            <span class="login-profile-meta">
+              <span class="login-profile-bio-tag" data-bio-tag="moises" style="display:none;">👆 Huella</span>
+              <span class="login-profile-check" aria-hidden="true">✓</span>
+            </span>
+          </button>
+        </div>
+
+        <!-- Select sincronizado accesiblemente para retrocompatibilidad -->
+        <select id="select-admin-user" class="sr-only-select" tabindex="-1" aria-hidden="true">
           <option value="carlos" selected>👑 Carlos Morillo (Dueño / Fundador)</option>
           <option value="iyasely">👑 Iyasely Beltran (Dueña / Fundadora)</option>
-          <option value="moises">👤 Moisés González (Soporte Técnico & Dev)</option>
+          <option value="moises">👤 Moisés González (Soporte Técnico &amp; Dev)</option>
         </select>
       </div>
-      
-      <div style="margin-bottom:16px;">
-        <label for="input-admin-pin" style="font-size:0.78rem; font-weight:700; color:var(--text-main); display:block; text-align:left; margin-bottom:5px;">
-          🔑 PIN Personal de Seguridad:
-        </label>
-        <input type="password" id="input-admin-pin" class="pin-input" inputmode="numeric" maxlength="10" placeholder="••••" autocomplete="off" autofocus>
+
+      <!-- CAMPO DE PIN CON OJITO VER/OCULTAR -->
+      <div class="login-section-block">
+        <div class="login-pin-label-row">
+          <label for="input-admin-pin" class="login-field-label" style="margin-bottom:0;">🔑 PIN Personal de Seguridad</label>
+          <button type="button" class="login-eye-btn" id="btn-toggle-login-pin" aria-label="Mostrar u ocultar PIN">
+            <span id="login-pin-eye-icon">👁️</span>
+            <span id="login-pin-eye-text">Ver</span>
+          </button>
+        </div>
+        <div class="login-pin-input-wrap">
+          <input type="password" id="input-admin-pin" class="pin-input" inputmode="numeric" maxlength="10" placeholder="••••" autocomplete="off" autofocus>
+        </div>
       </div>
-      
-      <button class="btn-primary" id="btn-unlock-pin" style="width:100%; justify-content:center; padding:14px; font-weight:800; font-size:1rem; border-radius:var(--radius-pill);">
+
+      <!-- Feedback en línea -->
+      <div id="login-inline-feedback" class="login-inline-feedback" style="display:none;" role="alert"></div>
+
+      <!-- Botón Principal + Huella Biométrica WebAuthn -->
+      <button type="button" class="btn-primary login-submit-btn" id="btn-unlock-pin">
         🔓 Ingresar al Sistema
       </button>
 
-      <p style="font-size:0.74rem; color:var(--text-muted); margin-top:14px; line-height:1.4;">
-        🔒 Acceso privado con PIN individual por usuario. Puedes personalizar tu clave en <strong>Config &amp; Nube</strong>.
-      </p>
-      <div style="margin-top:12px;">
-        <a href="https://moigon2408xp-pixel.github.io/Tiendas-Yolo/" style="font-size:0.85rem; color:var(--ty-rose-gold); text-decoration:none; font-weight:600;">
+      <button type="button" class="login-biometric-btn" id="btn-login-biometric" style="display:none;">
+        👆 Ingresar con Huella / Face ID
+      </button>
+
+      <!-- Pie del Login: Versión, Actualizar/Refrescar y Tienda -->
+      <div class="login-card-footer">
+        <div class="login-footer-row">
+          <span class="login-footer-ver" id="login-footer-version">Versión v38.3 Oficial</span>
+          <button type="button" class="login-refresh-btn" id="btn-login-force-refresh" title="Limpia la caché del navegador y recarga la última versión sin borrar tus datos">
+            🔄 Actualizar / Refrescar App
+          </button>
+        </div>
+        <a href="https://moigon2408xp-pixel.github.io/Tiendas-Yolo/" class="login-store-link">
           ← Volver a la Tienda Pública
         </a>
       </div>
@@ -724,6 +750,21 @@
   <!-- CONTENIDO PRINCIPAL DE MÓDULOS -->
   <!-- =================================================================== -->
   <main class="main-content" style="padding:20px;">
+
+    <!-- AVISO DISCRETO POST-LOGIN PARA ACTIVAR HUELLA / FACE ID (v38.3) -->
+    <div id="biometric-enroll-banner" class="biometric-enroll-banner no-print" style="display:none;">
+      <div class="biometric-enroll-copy">
+        <span class="biometric-enroll-icon">👆</span>
+        <div>
+          <strong>¿Activar acceso rápido con Huella / Face ID?</strong>
+          <span id="biometric-enroll-sub">Ingresa en 1 toque desde este dispositivo sin volver a escribir tu PIN.</span>
+        </div>
+      </div>
+      <div class="biometric-enroll-actions">
+        <button type="button" class="btn-primary" id="btn-biometric-banner-activate" style="padding:7px 14px; font-size:0.8rem;">Activar ahora</button>
+        <button type="button" class="btn-secondary" id="btn-biometric-banner-dismiss" style="padding:7px 12px; font-size:0.78rem;">Ahora no</button>
+      </div>
+    </div>
 
     <!-- SUB-VISTA 1: DASHBOARD EJECUTIVO -->
     <div id="subtab-admin-dashboard" class="admin-subtab-content active">
@@ -1568,29 +1609,18 @@
             <span class="card-icon">⚙️</span>
             <div>
               <h4 class="card-heading">Parámetros de Tiendas Yolo</h4>
-              <p class="card-subheading">Tasa del día, números oficiales y PIN de seguridad.</p>
-            </div>
-          </div>
-
-          <div class="form-grid-2">
-            <div class="form-group">
-              <label for="cfg-rate-bcv" class="form-label">Tasa BCV (Solo referencia informativa):</label>
-              <input type="number" step="0.01" id="cfg-rate-bcv" class="form-input" value="947.40" readonly style="background:var(--bg-subtle); color:var(--text-secondary);" title="Solo informativa · Para cambiar los precios edita la Tasa de la Tienda arriba">
-            </div>
-            <div class="form-group">
-              <label for="cfg-whatsapp" class="form-label">WhatsApp de Pedidos:</label>
-              <input type="text" id="cfg-whatsapp" class="form-input" value="584146553430">
+              <p class="card-subheading">WhatsApp oficial, tarifa de delivery, anuncio superior y coordenadas de la sede.</p>
             </div>
           </div>
 
           <div class="form-grid-3">
             <div class="form-group">
+              <label for="cfg-whatsapp" class="form-label">WhatsApp de Pedidos:</label>
+              <input type="text" id="cfg-whatsapp" class="form-input" value="584146553430">
+            </div>
+            <div class="form-group">
               <label for="cfg-delivery-per-km" class="form-label">Tarifa Delivery por Km ($):</label>
               <input type="number" step="0.10" id="cfg-delivery-per-km" class="form-input" value="0.50" readonly title="Tarifa oficial: $0.50 por km de recorrido">
-            </div>
-            <div class="form-group" style="display:none;">
-              <label for="cfg-cash-discount" class="form-label" style="color:var(--ty-primary); font-weight:700;">💵 % Ahorro Divisas / Binance:</label>
-              <input type="number" step="0.5" min="0" max="40" id="cfg-cash-discount" class="form-input" value="0" title="Descuento desactivado">
             </div>
             <div class="form-group">
               <label for="cfg-store-gps" class="form-label">Coordenadas Sede Origen (GPS):</label>
@@ -1598,23 +1628,13 @@
             </div>
           </div>
 
-          <!-- IMAGEN DE FONDO DEL BANNER HERO -->
-          <div style="margin-top:16px; padding-top:14px; border-top:1px dashed var(--border-light);">
-            <h5 style="font-size:0.88rem; font-weight:700; margin-bottom:8px; color:var(--text-main);">🖼️ Imagen de Fondo del Banner Hero (Estante de Esmaltes)</h5>
-            <div class="form-grid-2">
-              <div class="form-group">
-                <label for="cfg-hero-bg-img" class="form-label">Ruta o URL de la Foto:</label>
-                <input type="text" id="cfg-hero-bg-img" class="form-input" value="hero-banner-shelf.jpg" placeholder="hero-banner-shelf.jpg">
-              </div>
-              <div class="form-group">
-                <label for="cfg-hero-bg-opacity" class="form-label">Opacidad / Intensidad (%):</label>
-                <input type="number" min="0" max="100" step="5" id="cfg-hero-bg-opacity" class="form-input" value="35" title="Opacidad recomendada: 30% a 40%">
-              </div>
-            </div>
-            <span class="form-hint">Permite colocar la foto del estante físico de la tienda con fusión editorial degradada para no restar legibilidad al texto.</span>
+          <div class="form-group" style="margin-top:6px;">
+            <label for="cfg-top-announcement" class="form-label">📢 Anuncio de la Barra Superior de la Tienda:</label>
+            <input type="text" id="cfg-top-announcement" class="form-input" maxlength="140" value="📍 Delivery en Maracaibo con cobro según destino" placeholder="Ej: 📍 Delivery en Maracaibo con cobro según destino">
+            <span class="form-hint">Texto visible en la franja superior de la tienda pública. Se sincroniza automáticamente en Google Sheets para todos tus clientes.</span>
           </div>
 
-          <button class="btn-primary" id="btn-save-commercial-config" style="margin-top:14px;">💾 Guardar Parámetros</button>
+          <button class="btn-primary" id="btn-save-commercial-config" style="margin-top:8px;">💾 Guardar Parámetros en la Nube</button>
         </div>
 
         <!-- SEGURIDAD: PINS INDIVIDUALES POR USUARIO (SINCRONIZADOS EN GOOGLE SHEETS) -->
@@ -1622,7 +1642,7 @@
           <div class="card-icon-title">
             <span class="card-icon">🔐</span>
             <div>
-              <h4 class="card-heading">Seguridad: PINs Individuales por Usuario</h4>
+              <h4 class="card-heading">Seguridad: PINs Individuales &amp; Acceso Biométrico</h4>
               <p class="card-subheading">Cada usuario tiene su propia clave independiente (Modo Edición y App Interna). Al cambiar un PIN, la clave anterior queda desactivada en todos los dispositivos.</p>
             </div>
           </div>
@@ -1662,6 +1682,21 @@
           <span class="form-hint" style="display:block; margin-top:8px;">
             Deja vacío cualquier campo que no quieras cambiar. Los PINs se cifran en servidor con <strong>PBKDF2-HMAC-SHA256</strong> (salt aleatorio) en Google Sheets.
           </span>
+
+          <!-- ACCESO BIOMÉTRICO WEBAUTHN (v38.3 — CERO PINS EN TEXTO PLANO) -->
+          <div id="biometric-security-panel" class="biometric-security-subbox">
+            <div class="biometric-subbox-head">
+              <div>
+                <h5 class="biometric-subbox-title">👆 Acceso con Huella Digital / Face ID / Windows Hello</h5>
+                <p class="biometric-subbox-desc">Ingresa en 1 toque validando tu biometría local sin guardar jamás tu PIN en texto plano (usa credencial WebAuthn + token firmado verificado en servidor).</p>
+              </div>
+              <span id="cfg-biometric-status" class="alert-perm-pill">⏳ Verificando dispositivo...</span>
+            </div>
+            <div class="alert-settings-controls" style="margin-top:10px;">
+              <button type="button" class="btn-primary" id="btn-enable-biometric">👆 Activar Huella / Face ID para mi perfil</button>
+              <button type="button" class="btn-secondary" id="btn-disable-biometric" style="display:none; border-color:rgba(239,68,68,0.45); color:#dc2626;">🗑️ Desactivar Huella en este Dispositivo</button>
+            </div>
+          </div>
         </div>
 
         <!-- FOTO DE NUESTRO ESPACIO ("SOBRE NOSOTROS") -->
@@ -1721,7 +1756,7 @@
 
           <div class="alert-settings-controls">
             <button type="button" class="btn-primary" id="btn-enable-order-notifications">
-              🔔 Activar Notificaciones en este Teléfono
+              🔔 Activar Notificaciones en este Dispositivo
             </button>
             <label class="alert-sound-toggle-pill" for="cfg-alert-sound-toggle">
               <input type="checkbox" id="cfg-alert-sound-toggle" checked>
@@ -1731,6 +1766,8 @@
               🧪 Probar Alerta
             </button>
           </div>
+
+          <div id="cfg-alert-help-box" class="alert-help-box" style="display:none;" role="status"></div>
 
           <div class="form-group" style="margin-top:14px; padding-top:14px; border-top:1px dashed var(--border-light);">
             <label for="cfg-order-alert-emails" class="form-label">📧 Correos para Aviso Instantáneo (App cerrada):</label>
@@ -1782,8 +1819,8 @@
           <div class="card-icon-title">
             <span class="card-icon">💳</span>
             <div>
-              <h4 class="card-heading">Cuentas & Métodos de Pago Oficiales</h4>
-              <p class="card-subheading">Configura los datos bancarios y billeteras digitales que verán los clientes al pagar.</p>
+              <h4 class="card-heading">Cuentas &amp; Métodos de Pago Oficiales</h4>
+              <p class="card-subheading">Configura los datos bancarios y billeteras digitales sincronizados en la nube que verán todos tus clientes al pagar.</p>
             </div>
           </div>
 
@@ -1857,41 +1894,7 @@
             </div>
           </div>
 
-          <button class="btn-primary" id="btn-save-payments-config">💾 Guardar Cuentas de Pago</button>
-        </div>
-
-        <!-- PERSONALIZACIÓN DE BANNERS & ANUNCIOS DE LA TIENDA -->
-        <div class="settings-card">
-          <div class="card-icon-title">
-            <span class="card-icon">🎨</span>
-            <div>
-              <h4 class="card-heading">Personalización de Banners & Anuncios de la Tienda</h4>
-              <p class="card-subheading">Edita los textos, promociones y mensajes del catálogo público en tiempo real.</p>
-            </div>
-          </div>
-
-          <div class="form-group">
-            <label for="cfg-banner-title" class="form-label">Título Principal del Banner:</label>
-            <input type="text" id="cfg-banner-title" class="form-input" value="Insumos para uñas, belleza y cuidado personal">
-          </div>
-
-          <div class="form-group">
-            <label for="cfg-banner-desc" class="form-label">Subtítulo / Descripción del Banner:</label>
-            <textarea id="cfg-banner-desc" class="form-textarea" rows="2">Todo para tu mesa de trabajo: Esmaltes M&Y, Base Rubber, Geles Constructores, Spider Gel, Pinceles Liner y Kits para Principiantes con entrega inmediata en Maracaibo y envíos a toda Venezuela.</textarea>
-          </div>
-
-          <div class="form-grid-2">
-            <div class="form-group">
-              <label for="cfg-banner-quote" class="form-label">Frase / Filosofía:</label>
-              <input type="text" id="cfg-banner-quote" class="form-input" value="Tiendas Yolo® — Maracaibo">
-            </div>
-            <div class="form-group">
-              <label for="cfg-top-announcement" class="form-label">Barra Superior de Anuncio:</label>
-              <input type="text" id="cfg-top-announcement" class="form-input" value="Maracaibo: Delivery en Vehículo con Tarifa por GPS">
-            </div>
-          </div>
-
-          <button class="btn-primary" id="btn-save-banners-config">💾 Guardar Textos de la Tienda</button>
+          <button class="btn-primary" id="btn-save-payments-config">💾 Guardar Cuentas en la Nube</button>
         </div>
 
         <!-- GESTIÓN DE ACTUALIZACIONES & CACHÉ PWA -->
@@ -1908,7 +1911,7 @@
               🔄 Forzar Limpieza de Caché y Actualización Inmediata
             </button>
             <span id="lbl-system-version-active" style="font-size:0.8rem; font-weight:700; color:var(--ty-primary-dark); align-self:center;">
-              Versión: v3.2 Oficial
+              Versión: v38.3 Oficial
             </span>
           </div>
         </div>
@@ -2353,12 +2356,14 @@
   <!-- MODAL 2: CIERRE DE CAJA DIARIO (REPORTE Z) -->
   <div class="modal-overlay" id="modal-daily-close-report" style="display:none;">
     <div class="modal-window quote-modal-window" style="max-width:540px;">
-      <div class="modal-header no-print">
-        <h3 class="modal-title">🧾 Cierre de Caja Diario (Reporte Z)</h3>
-        <div class="modal-header-actions">
-          <button class="btn-primary" id="btn-print-report-z">🖨️ Imprimir Cierre</button>
-          <button class="btn-whatsapp-outline" id="btn-send-report-z-wa">📲 Enviar a WhatsApp</button>
-          <button class="close-modal-btn" data-close-modal="modal-daily-close-report">✕</button>
+      <div class="modal-header quote-modal-header no-print">
+        <div class="quote-modal-header-top">
+          <h3 class="modal-title">🧾 Cierre de Caja Diario (Reporte Z)</h3>
+          <button type="button" class="close-modal-btn quote-modal-close-btn" data-close-modal="modal-daily-close-report" aria-label="Cerrar">✕</button>
+        </div>
+        <div class="modal-header-actions quote-modal-header-actions">
+          <button type="button" class="btn-primary quote-hdr-action-btn" id="btn-print-report-z">🖨️ Imprimir Cierre</button>
+          <button type="button" class="btn-whatsapp-outline quote-hdr-action-btn" id="btn-send-report-z-wa">📲 WhatsApp</button>
         </div>
       </div>
 
@@ -2754,15 +2759,17 @@
     </div>
   </div>
 
-  <!-- MODAL 6: COTIZACIÓN FORMAL IMPRIMIBLE -->
+  <!-- MODAL 6: COTIZACIÓN FORMAL / NOTA DE VENTA IMPRIMIBLE -->
   <div class="modal-overlay" id="modal-quote-viewer" style="display:none;">
     <div class="modal-window quote-modal-window">
-      <div class="modal-header no-print">
-        <h3 class="modal-title">📄 Cotización Formal — Tiendas Yolo</h3>
-        <div class="modal-header-actions">
-          <button class="btn-primary" id="btn-print-quote">🖨️ Imprimir / Guardar en PDF</button>
-          <button class="btn-whatsapp-outline" id="btn-quote-send-wa">📲 Enviar por WhatsApp</button>
-          <button class="close-modal-btn" data-close-modal="modal-quote-viewer">✕</button>
+      <div class="modal-header quote-modal-header no-print">
+        <div class="quote-modal-header-top">
+          <h3 class="modal-title">📄 Cotización Formal — Tiendas Yolo</h3>
+          <button type="button" class="close-modal-btn quote-modal-close-btn" data-close-modal="modal-quote-viewer" aria-label="Cerrar">✕</button>
+        </div>
+        <div class="modal-header-actions quote-modal-header-actions">
+          <button type="button" class="btn-primary quote-hdr-action-btn" id="btn-print-quote">🖨️ Imprimir / PDF</button>
+          <button type="button" class="btn-whatsapp-outline quote-hdr-action-btn" id="btn-quote-send-wa">📲 WhatsApp</button>
         </div>
       </div>
       
@@ -2794,37 +2801,44 @@
           </div>
         </div>
 
-        <table class="quote-items-table">
+        <table class="quote-items-table quote-table">
           <thead>
             <tr>
-              <th>Cant.</th>
-              <th>Descripción del Insumo</th>
-              <th>Precio Unit. (Bs.)</th>
-              <th>Total (Bs.)</th>
-              <th>Ref. ($)</th>
+              <th class="col-qty">Cant.</th>
+              <th class="col-desc">Descripción</th>
+              <th class="col-unit">Unit. (Bs.)</th>
+              <th class="col-total">Total (Bs.)</th>
             </tr>
           </thead>
           <tbody id="print-quote-items-body"></tbody>
-          <tfoot>
+          <tfoot class="quote-totals">
             <tr>
-              <td colspan="3" class="text-right font-bold">Subtotal Productos:</td>
-              <td class="font-bold" id="print-quote-subtotal-bs">Bs. 0,00</td>
-              <td class="font-bold" id="print-quote-subtotal-usd">Ref. $0.00</td>
+              <td colspan="2" class="text-right font-bold">Subtotal Productos:</td>
+              <td colspan="2" class="text-right font-bold">
+                <div id="print-quote-subtotal-bs">Bs. 0,00</div>
+                <div class="quote-ref-sub" id="print-quote-subtotal-usd">Ref. $0.00</div>
+              </td>
             </tr>
             <tr id="print-quote-discount-row" style="display:none; color:#059669;">
-              <td colspan="3" class="text-right font-bold">Descuento aplicado:</td>
-              <td class="font-bold" id="print-quote-discount-bs">-Bs. 0,00</td>
-              <td class="font-bold" id="print-quote-discount-usd">-$0.00</td>
+              <td colspan="2" class="text-right font-bold">Descuento aplicado:</td>
+              <td colspan="2" class="text-right font-bold">
+                <div id="print-quote-discount-bs">-Bs. 0,00</div>
+                <div class="quote-ref-sub" id="print-quote-discount-usd">-$0.00</div>
+              </td>
             </tr>
             <tr id="print-quote-delivery-row" style="display:none;">
-              <td colspan="3" class="text-right font-bold" id="print-quote-delivery-label">🛵 Delivery Maracaibo:</td>
-              <td class="font-bold" id="print-quote-delivery-bs">Bs. 0,00</td>
-              <td class="font-bold" id="print-quote-delivery-usd">Ref. $0.00</td>
+              <td colspan="2" class="text-right font-bold" id="print-quote-delivery-label">🛵 Delivery Maracaibo:</td>
+              <td colspan="2" class="text-right font-bold">
+                <div id="print-quote-delivery-bs">Bs. 0,00</div>
+                <div class="quote-ref-sub" id="print-quote-delivery-usd">Ref. $0.00</div>
+              </td>
             </tr>
             <tr class="grand-total-quote-row">
-              <td colspan="3" class="text-right font-bold">TOTAL COBRADO / GENERAL:</td>
-              <td class="font-bold highlight-val" id="print-quote-grand-bs">Bs. 0,00</td>
-              <td class="font-bold highlight-val" id="print-quote-grand-usd">Ref. $0.00</td>
+              <td colspan="2" class="text-right font-bold">TOTAL COBRADO:</td>
+              <td colspan="2" class="text-right font-bold">
+                <div class="highlight-val" id="print-quote-grand-bs">Bs. 0,00</div>
+                <div class="quote-ref-sub highlight-ref" id="print-quote-grand-usd">Ref. $0.00</div>
+              </td>
             </tr>
           </tfoot>
         </table>
@@ -3055,7 +3069,10 @@
     </div>
   </div>
 
+  <!-- BOTÓN DISCRETO VOLVER ARRIBA (visible al bajar scrollY > 420) -->
+  <button type="button" id="btn-admin-scroll-top" class="admin-scroll-top-btn no-print" title="Volver arriba" aria-label="Volver arriba">↑</button>
+
   <!-- SCRIPT PRIVADO DEL PANEL DE GESTIÓN -->
-  <script src="admin.js?v=20261226_v38_2"></script>
+  <script src="admin.js?v=20261226_v38_3"></script>
 </body>
 </html>
