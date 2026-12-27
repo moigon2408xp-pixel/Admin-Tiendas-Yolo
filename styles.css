@@ -1,6 +1,6 @@
 /* ============================================================================
    TIENDAS YOLO® — ESTILOS ULTRA-PREMIUM (GLAMOUR & LUXURY DESIGN SYSTEM)
-   Insumos para uñas y todo para la manicurista | Maracaibo, Venezuela
+   Insumos para uñas, belleza y cuidado personal | Maracaibo, Venezuela
    ============================================================================ */
 
 :root {
@@ -1947,6 +1947,7 @@ body.theme-dark .styled-table th {
 .close-modal-btn {
   width: 32px;
   height: 32px;
+  flex-shrink: 0;
   border-radius: 50%;
   background: rgba(90, 30, 62, 0.12);
   color: var(--ty-pastel-ink);
@@ -2229,6 +2230,7 @@ body.theme-dark .total-bs-primary {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
 }
 
 .modal-title {
@@ -3498,7 +3500,7 @@ body.theme-dark .footer-col-title {
   50% { transform: scale(1.04); box-shadow: 0 4px 14px rgba(199, 115, 131, 0.55); }
 }
 
-/* BOTÓN MI CUENTA / CLUB MANICURISTA */
+/* BOTÓN MI CUENTA / CLUB YOLO */
 .account-btn {
   background: var(--bg-subtle);
   border: 1px solid var(--border-light);
@@ -4113,7 +4115,7 @@ body.theme-dark .payment-box-heading {
   color: #a8a29e;
 }
 
-/* CLUB MANICURISTA & PERFIL */
+/* CLUB YOLO & PERFIL */
 .account-modal-window {
   width: 94%;
   max-width: 520px;
@@ -9337,5 +9339,355 @@ body.theme-dark .inv-quick-filter-pill.is-critical.has-alerts:not(.active) {
     text-align: center;
     padding: 8px 10px;
     font-size: 0.78rem;
+  }
+}
+
+/* ============================================================================
+   v38.2 — FIX CARRITO MÓVIL, NOTA DE ENTREGA RESPONSIVA & ALERTAS PEDIDOS ADMIN
+   ============================================================================ */
+
+/* 1. Fix crítico botón eliminar del carrito invisible en móvil */
+.cart-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cart-item-actions .card-qty-stepper.compact {
+  width: auto !important;
+  min-width: 0;
+  flex-shrink: 0;
+  padding: 2px 4px;
+  gap: 2px;
+  justify-content: center;
+}
+
+.cart-item-actions .btn-remove-item {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(239, 68, 68, 0.14);
+  color: #dc2626;
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  border-radius: 8px;
+  font-size: 0.88rem;
+}
+
+.cart-item-actions .btn-remove-item:hover {
+  background: rgba(239, 68, 68, 0.26);
+}
+
+@media (max-width: 480px) {
+  .cart-item-row {
+    flex-wrap: wrap;
+    align-items: center;
+    row-gap: 8px;
+    overflow: visible;
+  }
+  .cart-item-info {
+    flex: 1 1 calc(100% - 60px);
+    min-width: 0;
+  }
+  .cart-item-actions {
+    width: 100%;
+    justify-content: flex-end;
+    padding-top: 6px;
+    border-top: 1px dashed var(--border-light);
+  }
+}
+
+/* 2. Fix encabezado Nota de Entrega Digital en móvil 360px (sin cortes) */
+.delivery-note-window {
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+  overflow: hidden;
+}
+
+.delivery-note-header {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+.delivery-note-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.delivery-note-header-top .modal-title {
+  font-size: 1.05rem;
+  line-height: 1.2;
+  margin: 0;
+  min-width: 0;
+}
+
+.delivery-note-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.delivery-note-header-actions .btn-primary,
+.delivery-note-header-actions .btn-whatsapp-outline {
+  flex: 1 1 130px;
+  justify-content: center;
+  padding: 8px 10px;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.delivery-note-header-actions .btn-whatsapp-outline {
+  background: #ffffff;
+  color: #047857;
+  border: 1.5px solid #10b981;
+  font-weight: 800;
+}
+
+.delivery-note-header-actions .btn-whatsapp-outline:hover {
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.delivery-note-window .delivery-ticket-container {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  border-radius: 0;
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+}
+
+@media (max-width: 480px) {
+  #modal-delivery-note.modal-overlay {
+    padding: 10px;
+    align-items: center;
+  }
+  .delivery-note-window {
+    max-height: 94dvh;
+    width: 100%;
+    max-width: 100%;
+  }
+  .delivery-note-header {
+    padding: 11px 12px;
+  }
+  .delivery-note-header-top .modal-title {
+    font-size: 0.98rem;
+  }
+  .delivery-note-header-actions .btn-primary,
+  .delivery-note-header-actions .btn-whatsapp-outline {
+    flex: 1 1 115px;
+    font-size: 0.76rem;
+    padding: 7px 8px;
+  }
+  .delivery-note-window .delivery-ticket-container {
+    padding: 16px 14px;
+  }
+}
+
+/* 3. Alertas en Tiempo Real de Nuevos Pedidos (Panel Administrador) */
+.admin-alert-bell-btn {
+  position: relative;
+}
+
+.admin-alert-bell-btn .alert-bell-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  border: 1.5px solid #9e3c71;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.85);
+}
+
+.admin-alert-bell-btn.is-muted .alert-bell-dot {
+  background: #9ca3af;
+  box-shadow: none;
+}
+
+.admin-new-order-banner {
+  position: sticky;
+  top: var(--admin-topbar-h, 66px);
+  z-index: 950;
+  padding: 10px 16px;
+  background: linear-gradient(135deg, #065f46 0%, #059669 55%, #10b981 100%);
+  color: #ffffff;
+  box-shadow: 0 8px 24px rgba(5, 150, 105, 0.35);
+  border-bottom: 2px solid rgba(255, 255, 255, 0.3);
+  animation: tyNewOrderSlideDown 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes tyNewOrderSlideDown {
+  from { opacity: 0; transform: translateY(-14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.new-order-banner-inner {
+  max-width: 1280px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.new-order-banner-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.25rem;
+  flex-shrink: 0;
+}
+
+.new-order-banner-text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.new-order-banner-title {
+  font-size: 0.94rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.new-order-banner-meta {
+  font-size: 0.8rem;
+  opacity: 0.95;
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+.new-order-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.btn-banner-view-order {
+  background: #ffffff;
+  color: #065f46;
+  border: none;
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+  transition: transform 0.15s ease;
+}
+
+.btn-banner-view-order:hover {
+  transform: translateY(-1px);
+}
+
+.btn-banner-close-order {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  font-size: 0.9rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.alert-settings-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  margin-bottom: 12px;
+}
+
+.alert-perm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.alert-perm-pill.is-granted {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.alert-perm-pill.is-denied {
+  background: rgba(239, 68, 68, 0.14);
+  color: #b91c1c;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.alert-settings-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.alert-sound-toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 13px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-light);
+  background: var(--bg-surface);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.alert-sound-toggle-pill input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--ty-primary);
+}
+
+@media (max-width: 480px) {
+  .new-order-banner-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .btn-banner-view-order {
+    flex: 1;
+    text-align: center;
   }
 }
