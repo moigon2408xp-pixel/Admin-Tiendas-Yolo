@@ -1,20 +1,24 @@
 /**
  * ============================================================================
- * TIENDAS YOLO® — BACKOFFICE & GESTIÓN ADMINISTRATIVA (admin.js v38.2)
+ * TIENDAS YOLO® — BACKOFFICE & GESTIÓN ADMINISTRATIVA (admin.js v38.3)
  * Panel de Gestión, Finanzas Completas, Pedidos, Comprobantes Cloud, Alertas
- * en Tiempo Real, Inventario con SKU Único, CRM de Clientes y Reporte Z
+ * en Tiempo Real (PC & Móvil), Login Editorial + Huella WebAuthn, Inventario
+ * con SKU Único, CRM de Clientes y Reporte Z
  * ============================================================================
  */
 
 (function () {
   'use strict';
 
+  const ADMIN_APP_VERSION = 'v38.3';
   const STORAGE_KEY = 'TIENDAS_YOLO_DATA_V2';
   const PIN_SESSION_KEY = 'TY_ADMIN_AUTH';
   const AUTH_TOKEN_KEY = 'TY_ADMIN_AUTH_TOKEN';
   const USER_ROLE_KEY = 'TY_ADMIN_USER_ROLE';
   const SEEN_ORDERS_KEY = 'TY_ADMIN_SEEN_ORDERS_V1';
   const ALERT_SOUND_KEY = 'TY_ADMIN_ALERT_SOUND_ON';
+  const BIOMETRIC_VAULT_KEY = 'TY_BIOMETRIC_VAULT_V1';
+  const BIOMETRIC_DISMISS_PREFIX = 'TY_BIOMETRIC_DISMISS_';
   const DEFAULT_SHEETS_URL = "https://script.google.com/macros/s/AKfycby7q4Lyy_RF3qFjW2jdzKVqKQHODW2tMTBEBbG4EcFXosdrzE_iOCxeodVWYis0_-1QCQ/exec";
   const PUBLIC_STORE_URL = "https://moigon2408xp-pixel.github.io/Tiendas-Yolo/";
   const BCV_API_URL = "https://ve.dolarapi.com/v1/dolares/oficial";
@@ -955,6 +959,407 @@
     } catch (e) {}
   }
 
+  // ============================================================================
+  // BIOMETRÍA LOCAL SEGURA (WebAuthn + AES-GCM SOBRE TOKEN FIRMADO HMAC-SHA256)
+  // Cero PINs en texto plano ni en localStorage (100 % compatible 12 Controles)
+  // ============================================================================
+  let _biometricPlatformAvailable = null;
+
+  function bytesToBase64(bytes) {
+    const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    let bin = '';
+    for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
+    return btoa(bin);
+  }
+
+  function base64ToBytes(b64) {
+    const bin = atob(String(b64 || ''));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function readBiometricVault() {
+    try {
+      const raw = localStorage.getItem(BIOMETRIC_VAULT_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveBiometricVault(vault) {
+    try {
+      localStorage.setItem(BIOMETRIC_VAULT_KEY, JSON.stringify(vault || {}));
+    } catch (e) {}
+  }
+
+  function getBiometricEntry(uid) {
+    const k = normalizePinUserIdAdmin(uid);
+    const vault = readBiometricVault();
+    const entry = vault[k];
+    if (entry && entry.credentialIdB64 && entry.encTokenB64 && entry.ivB64 && entry.kB64) {
+      return entry;
+    }
+    return null;
+  }
+
+  function removeBiometricEntry(uid) {
+    const k = normalizePinUserIdAdmin(uid);
+    const vault = readBiometricVault();
+    if (vault[k]) {
+      delete vault[k];
+      saveBiometricVault(vault);
+    }
+  }
+
+  async function isBiometricPlatformSupported() {
+    if (_biometricPlatformAvailable !== null) return _biometricPlatformAvailable;
+    try {
+      if (!window.isSecureContext) { _biometricPlatformAvailable = false; return false; }
+      if (!window.PublicKeyCredential || !navigator.credentials) { _biometricPlatformAvailable = false; return false; }
+      if (!window.crypto || !window.crypto.subtle) { _biometricPlatformAvailable = false; return false; }
+      if (typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable !== 'function') {
+        _biometricPlatformAvailable = false;
+        return false;
+      }
+      _biometricPlatformAvailable = Boolean(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+      return _biometricPlatformAvailable;
+    } catch (e) {
+      _biometricPlatformAvailable = false;
+      return false;
+    }
+  }
+
+  async function encryptAuthTokenAesGcm(tokenStr) {
+    const key = await window.crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+    const iv = window.crypto.getRandomValues(new Uint8Array(12));
+    const encoded = new TextEncoder().encode(String(tokenStr || ''));
+    const cipherBuf = await window.crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
+    const rawKeyBuf = await window.crypto.subtle.exportKey('raw', key);
+    return {
+      encTokenB64: bytesToBase64(new Uint8Array(cipherBuf)),
+      ivB64: bytesToBase64(iv),
+      kB64: bytesToBase64(new Uint8Array(rawKeyBuf))
+    };
+  }
+
+  async function decryptAuthTokenAesGcm(entry) {
+    const rawKey = base64ToBytes(entry.kB64);
+    const iv = base64ToBytes(entry.ivB64);
+    const cipherBytes = base64ToBytes(entry.encTokenB64);
+    const key = await window.crypto.subtle.importKey('raw', rawKey, { name: 'AES-GCM' }, false, ['decrypt']);
+    const plainBuf = await window.crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherBytes);
+    return new TextDecoder().decode(plainBuf);
+  }
+
+  async function refreshBiometricTokenIfEnrolled(uid, freshToken) {
+    const k = normalizePinUserIdAdmin(uid);
+    const existing = getBiometricEntry(k);
+    if (!existing || !freshToken || !window.crypto || !window.crypto.subtle) return;
+    try {
+      const enc = await encryptAuthTokenAesGcm(freshToken);
+      const vault = readBiometricVault();
+      vault[k] = Object.assign({}, existing, enc, { updatedAt: new Date().toISOString() });
+      saveBiometricVault(vault);
+    } catch (e) {}
+  }
+
+  function showLoginFeedback(message, type = 'error') {
+    const box = document.getElementById('login-inline-feedback');
+    if (!box) return;
+    if (!message) {
+      box.style.display = 'none';
+      box.textContent = '';
+      box.className = 'login-inline-feedback';
+      return;
+    }
+    box.textContent = message;
+    box.className = `login-inline-feedback is-${type}`;
+    box.style.display = 'block';
+  }
+
+  function updateThemeToggleUI() {
+    const isDark = document.body.classList.contains('theme-dark');
+    const iconEl = document.getElementById('login-theme-icon');
+    const lblEl = document.getElementById('login-theme-label');
+    if (iconEl) iconEl.textContent = isDark ? '☀️' : '🌙';
+    if (lblEl) lblEl.textContent = isDark ? 'Claro' : 'Oscuro';
+  }
+
+  function toggleAdminTheme() {
+    const isDark = document.body.classList.toggle('theme-dark');
+    document.documentElement.classList.toggle('theme-dark', isDark);
+    try { localStorage.setItem('TY_THEME', isDark ? 'dark' : 'light'); } catch (e) {}
+    updateThemeToggleUI();
+  }
+
+  async function syncLoginProfileUI(uid) {
+    const cleanUid = normalizePinUserIdAdmin(uid || 'carlos');
+    const selectEl = document.getElementById('select-admin-user');
+    if (selectEl) selectEl.value = cleanUid;
+
+    document.querySelectorAll('.login-profile-card[data-login-user]').forEach(card => {
+      const isSelected = card.dataset.loginUser === cleanUid;
+      card.classList.toggle('is-selected', isSelected);
+      card.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+    });
+
+    const supported = await isBiometricPlatformSupported();
+    const vault = readBiometricVault();
+
+    document.querySelectorAll('.login-profile-bio-tag[data-bio-tag]').forEach(tag => {
+      const u = tag.dataset.bioTag;
+      const hasBio = supported && Boolean(vault[u] && vault[u].credentialIdB64 && vault[u].encTokenB64);
+      tag.style.display = hasBio ? 'inline-flex' : 'none';
+    });
+
+    const bioBtn = document.getElementById('btn-login-biometric');
+    if (bioBtn) {
+      const hasForSelected = supported && Boolean(getBiometricEntry(cleanUid));
+      bioBtn.style.display = hasForSelected ? 'flex' : 'none';
+    }
+  }
+
+  async function refreshBiometricSecurityUI() {
+    const activeUid = normalizePinUserIdAdmin(sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'carlos');
+    const activeUser = ADMIN_USERS[activeUid] || ADMIN_USERS.carlos;
+    const statusEl = document.getElementById('cfg-biometric-status');
+    const enableBtn = document.getElementById('btn-enable-biometric');
+    const disableBtn = document.getElementById('btn-disable-biometric');
+    const banner = document.getElementById('biometric-enroll-banner');
+
+    const supported = await isBiometricPlatformSupported();
+    const entry = getBiometricEntry(activeUid);
+
+    if (!supported) {
+      if (statusEl) {
+        statusEl.textContent = window.isSecureContext
+          ? 'ℹ️ No disponible en este dispositivo/navegador'
+          : '🔒 Requiere conexión segura HTTPS';
+        statusEl.className = 'alert-perm-pill';
+      }
+      if (enableBtn) {
+        enableBtn.disabled = true;
+        enableBtn.style.opacity = '0.55';
+        enableBtn.textContent = '👆 Biometría no disponible aquí';
+      }
+      if (disableBtn) disableBtn.style.display = 'none';
+      if (banner) banner.style.display = 'none';
+      return;
+    }
+
+    if (entry) {
+      if (statusEl) {
+        statusEl.textContent = `✅ Huella / Face ID activa (${activeUser.name.split('(')[0].trim()})`;
+        statusEl.className = 'alert-perm-pill is-granted';
+      }
+      if (enableBtn) {
+        enableBtn.disabled = false;
+        enableBtn.style.opacity = '1';
+        enableBtn.textContent = '🔄 Renovar Huella / Face ID';
+      }
+      if (disableBtn) disableBtn.style.display = 'inline-flex';
+      if (banner) banner.style.display = 'none';
+    } else {
+      if (statusEl) {
+        statusEl.textContent = '⏳ Disponible · Sin activar aún';
+        statusEl.className = 'alert-perm-pill';
+      }
+      if (enableBtn) {
+        enableBtn.disabled = false;
+        enableBtn.style.opacity = '1';
+        enableBtn.textContent = '👆 Activar Huella / Face ID para mi perfil';
+      }
+      if (disableBtn) disableBtn.style.display = 'none';
+      if (banner) {
+        const dismissed = localStorage.getItem(BIOMETRIC_DISMISS_PREFIX + activeUid) === '1';
+        banner.style.display = (hasValidAdminSession() && !dismissed) ? 'flex' : 'none';
+      }
+    }
+  }
+
+  async function registerBiometricForActiveUser() {
+    if (!hasValidAdminSession()) {
+      showToast('Inicia sesión con tu PIN primero para activar la huella.', 'info');
+      return false;
+    }
+    const supported = await isBiometricPlatformSupported();
+    if (!supported) {
+      showToast('Este dispositivo o navegador no soporta biometría WebAuthn (requiere HTTPS y sensor de huella/rostro/Windows Hello).', 'info');
+      return false;
+    }
+    const activeUid = normalizePinUserIdAdmin(sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'carlos');
+    const userObj = ADMIN_USERS[activeUid] || ADMIN_USERS.carlos;
+    const token = getAdminAuthToken();
+    if (!token) {
+      showToast('No se encontró un token de sesión activo. Vuelve a iniciar sesión.', 'error');
+      return false;
+    }
+
+    try {
+      const challenge = window.crypto.getRandomValues(new Uint8Array(32));
+      const userIdBytes = new TextEncoder().encode('ty-admin-' + activeUid);
+      const rpId = (window.location.hostname && window.location.hostname !== '') ? window.location.hostname : 'localhost';
+      const cred = await navigator.credentials.create({
+        publicKey: {
+          challenge,
+          rp: { name: 'Tiendas Yolo Admin', id: rpId },
+          user: { id: userIdBytes, name: activeUid, displayName: userObj.name },
+          pubKeyCredParams: [
+            { type: 'public-key', alg: -7 },
+            { type: 'public-key', alg: -257 }
+          ],
+          authenticatorSelection: {
+            authenticatorAttachment: 'platform',
+            userVerification: 'required',
+            residentKey: 'preferred'
+          },
+          timeout: 60000
+        }
+      });
+
+      if (!cred || !cred.rawId) {
+        showToast('No se completó el registro biométrico.', 'info');
+        return false;
+      }
+
+      const enc = await encryptAuthTokenAesGcm(token);
+      const vault = readBiometricVault();
+      vault[activeUid] = {
+        credentialIdB64: bytesToBase64(new Uint8Array(cred.rawId)),
+        encTokenB64: enc.encTokenB64,
+        ivB64: enc.ivB64,
+        kB64: enc.kB64,
+        userId: activeUid,
+        userName: userObj.name,
+        updatedAt: new Date().toISOString()
+      };
+      saveBiometricVault(vault);
+      try { localStorage.removeItem(BIOMETRIC_DISMISS_PREFIX + activeUid); } catch (e) {}
+      await refreshBiometricSecurityUI();
+      await syncLoginProfileUI(activeUid);
+      showToast(`👆 ¡Huella / Face ID activada en este dispositivo para ${userObj.name}!`, 'success');
+      return true;
+    } catch (err) {
+      if (err && (err.name === 'NotAllowedError' || err.name === 'AbortError')) {
+        showToast('Activación biométrica cancelada. Puedes intentarlo cuando quieras en Config & Nube.', 'info');
+      } else {
+        showToast(`⚠️ No se pudo activar la biometría: ${(err && err.message) || 'error del dispositivo'}`, 'error');
+      }
+      return false;
+    }
+  }
+
+  async function handleBiometricLogin() {
+    const userSelect = document.getElementById('select-admin-user');
+    const selectedUserId = normalizePinUserIdAdmin(userSelect ? userSelect.value : 'carlos');
+    const userObj = ADMIN_USERS[selectedUserId] || ADMIN_USERS.carlos;
+    const entry = getBiometricEntry(selectedUserId);
+    const bioBtn = document.getElementById('btn-login-biometric');
+
+    if (!entry) {
+      showLoginFeedback('Este perfil no tiene huella configurada en este dispositivo. Ingresa con tu PIN.', 'info');
+      return;
+    }
+
+    const supported = await isBiometricPlatformSupported();
+    if (!supported) {
+      showLoginFeedback('La biometría no está disponible en este navegador.', 'info');
+      return;
+    }
+
+    const prevText = bioBtn ? bioBtn.textContent : '';
+    if (bioBtn) {
+      bioBtn.disabled = true;
+      bioBtn.textContent = '⏳ Verificando huella / rostro...';
+    }
+    showLoginFeedback('');
+
+    try {
+      const challenge = window.crypto.getRandomValues(new Uint8Array(32));
+      const assertion = await navigator.credentials.get({
+        publicKey: {
+          challenge,
+          allowCredentials: [{
+            id: base64ToBytes(entry.credentialIdB64),
+            type: 'public-key',
+            transports: ['internal']
+          }],
+          userVerification: 'required',
+          timeout: 60000
+        }
+      });
+
+      if (!assertion) {
+        throw new Error('Cancelado');
+      }
+
+      const decryptedToken = await decryptAuthTokenAesGcm(entry);
+      if (!decryptedToken || decryptedToken.length < 20) {
+        throw new Error('TOKEN_CORRUPT');
+      }
+
+      if (bioBtn) bioBtn.textContent = '☁️ Validando sesión segura...';
+      const verifyRes = await syncWithSheets('auth_verify', {}, true, decryptedToken);
+
+      if (verifyRes && verifyRes.success && verifyRes.data && verifyRes.data.valid) {
+        const serverUser = verifyRes.data.user || { id: selectedUserId, name: userObj.name, role: 'admin' };
+        setAdminAuthSession(decryptedToken, serverUser);
+        const profileNameEl = document.getElementById('admin-profile-name');
+        if (profileNameEl) {
+          profileNameEl.textContent = (ADMIN_USERS[serverUser.id] && ADMIN_USERS[serverUser.id].name) || serverUser.name || userObj.name;
+        }
+        document.getElementById('pin-lock-modal').style.display = 'none';
+        showLoginFeedback('');
+        showToast(`👆 ¡Bienvenido, ${userObj.name}!`, 'success');
+        renderAllAdminModules();
+        refreshBiometricSecurityUI();
+        syncCatalogFromCloudAdmin(true).catch(() => {});
+        return;
+      }
+
+      if (verifyRes && verifyRes.offline) {
+        showLoginFeedback('📡 Sin conexión para validar tu sesión biométrica. Verifica tu internet e intenta de nuevo.', 'error');
+        showToast('📡 Sin conexión con el servidor de autenticación.', 'error');
+      } else {
+        showLoginFeedback('Tu sesión biométrica venció; ingresa tu PIN una vez para renovarla.', 'info');
+        showToast('Tu sesión biométrica venció; ingresa tu PIN una vez para renovarla.', 'info');
+        const pinInput = document.getElementById('input-admin-pin');
+        if (pinInput) pinInput.focus();
+      }
+    } catch (err) {
+      if (err && (err.name === 'NotAllowedError' || err.name === 'AbortError')) {
+        showLoginFeedback('Verificación biométrica cancelada. Puedes reintentar o usar tu PIN.', 'info');
+      } else {
+        showLoginFeedback('Tu sesión biométrica venció o no pudo validarse; ingresa tu PIN una vez para renovarla.', 'info');
+      }
+    } finally {
+      if (bioBtn) {
+        bioBtn.disabled = false;
+        bioBtn.textContent = prevText || '👆 Ingresar con Huella / Face ID';
+      }
+    }
+  }
+
+  async function hardRefreshAdminApp() {
+    try {
+      if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.unregister().catch(() => {})));
+      }
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(
+          keys.filter(k => k.startsWith('tiendas-yolo-admin-cache-')).map(k => caches.delete(k).catch(() => {}))
+        );
+      }
+    } catch (e) {}
+    window.location.reload();
+  }
+
   function checkAuthentication() {
     const isAuth = hasValidAdminSession();
     const pinModal = document.getElementById('pin-lock-modal');
@@ -966,16 +1371,27 @@
       profileNameEl.textContent = ADMIN_USERS[activeUserId].name;
     }
 
+    const verBadge = document.getElementById('login-version-badge');
+    if (verBadge) verBadge.textContent = ADMIN_APP_VERSION;
+    const footVer = document.getElementById('login-footer-version');
+    if (footVer) footVer.textContent = `Versión ${ADMIN_APP_VERSION} Oficial`;
+
     if (isAuth) {
       pinModal.style.display = 'none';
+      refreshBiometricSecurityUI();
     } else {
       pinModal.style.display = 'flex';
-      const userSelect = document.getElementById('select-admin-user');
-      if (userSelect) userSelect.value = activeUserId;
+      showLoginFeedback('');
+      syncLoginProfileUI(activeUserId);
       const input = document.getElementById('input-admin-pin');
       if (input) {
         input.value = '';
-        input.focus();
+        input.type = 'password';
+        const eyeIcon = document.getElementById('login-pin-eye-icon');
+        const eyeText = document.getElementById('login-pin-eye-text');
+        if (eyeIcon) eyeIcon.textContent = '👁️';
+        if (eyeText) eyeText.textContent = 'Ver';
+        setTimeout(() => { try { input.focus(); } catch (e) {} }, 60);
       }
     }
   }
@@ -989,10 +1405,13 @@
     const unlockBtn = document.getElementById('btn-unlock-pin');
     const enteredPin = input ? input.value.trim() : '';
     if (!enteredPin) {
+      showLoginFeedback('Ingresa tu PIN personal para continuar.', 'error');
       showToast('Ingresa tu PIN personal.', 'error');
+      if (input) input.focus();
       return;
     }
 
+    showLoginFeedback('');
     if (unlockBtn) {
       unlockBtn.disabled = true;
       unlockBtn.textContent = '⏳ Verificando credenciales...';
@@ -1011,23 +1430,29 @@
     if (res && res.success && res.data && res.data.authToken) {
       const serverUser = res.data.user || { id: selectedUserId, name: userObj.name, role: 'admin' };
       setAdminAuthSession(res.data.authToken, serverUser);
+      await refreshBiometricTokenIfEnrolled(serverUser.id || selectedUserId, res.data.authToken);
       const profileNameEl = document.getElementById('admin-profile-name');
       if (profileNameEl) profileNameEl.textContent = (ADMIN_USERS[serverUser.id] && ADMIN_USERS[serverUser.id].name) || serverUser.name || userObj.name;
       document.getElementById('pin-lock-modal').style.display = 'none';
       if (input) input.value = '';
+      showLoginFeedback('');
       showToast(`¡Bienvenido, ${userObj.name}!`, "success");
       renderAllAdminModules();
+      refreshBiometricSecurityUI();
       syncCatalogFromCloudAdmin(true).catch(() => {});
       return;
     }
 
+    let errMsg = '';
     if (res && (res.code === 'RATE_LIMITED' || res.status === 429)) {
-      showToast(`🛡️ ${res.error || 'Demasiados intentos fallidos. Espera unos minutos antes de reintentar.'}`, "error");
+      errMsg = `🛡️ ${res.error || 'Demasiados intentos fallidos. Espera unos minutos antes de reintentar.'}`;
     } else if (res && res.offline) {
-      showToast('📡 Sin conexión con el servidor de autenticación. Verifica tu internet e intenta de nuevo.', "error");
+      errMsg = '📡 Sin conexión con el servidor de autenticación. Verifica tu internet e intenta de nuevo.';
     } else {
-      showToast(`❌ ${(res && res.error) || `PIN incorrecto para ${userObj.name}.`}`, "error");
+      errMsg = `❌ ${(res && res.error) || `PIN incorrecto para ${userObj.name}.`}`;
     }
+    showLoginFeedback(errMsg, 'error');
+    showToast(errMsg, "error");
     if (input) {
       input.value = '';
       input.focus();
@@ -1626,6 +2051,27 @@
     } catch (e) {}
   }
 
+  function renderAlertHelpBox(mode) {
+    const box = document.getElementById('cfg-alert-help-box');
+    if (!box) return;
+    if (mode === 'denied') {
+      box.innerHTML = '🔒 <strong>Tu navegador en este equipo bloqueó las notificaciones para este sitio.</strong> Para activarlas: haz clic en el ícono de <strong>candado / ajustes</strong> a la izquierda de la barra de dirección → <strong>Notificaciones</strong> → <strong>Permitir</strong> → recarga la página. Mientras tanto, las alertas en pantalla y el sonido siguen funcionando.';
+      box.className = 'alert-help-box is-warn';
+      box.style.display = 'block';
+    } else if (mode === 'insecure') {
+      box.innerHTML = 'ℹ️ Las notificaciones nativas del sistema operativo requieren abrir la app mediante <strong>HTTPS</strong>. Las alertas en pantalla y el sonido siguen activos.';
+      box.className = 'alert-help-box is-info';
+      box.style.display = 'block';
+    } else if (mode === 'unsupported') {
+      box.innerHTML = 'ℹ️ Este navegador no soporta notificaciones nativas del sistema operativo; seguirás recibiendo el <strong>banner visual en pantalla</strong> y el <strong>sonido</strong> al llegar pedidos.';
+      box.className = 'alert-help-box is-info';
+      box.style.display = 'block';
+    } else {
+      box.style.display = 'none';
+      box.textContent = '';
+    }
+  }
+
   function updateAlertControlsUI() {
     const soundOn = isAlertSoundEnabled();
     const bellBtn = document.getElementById('btn-topbar-order-alerts');
@@ -1645,20 +2091,30 @@
 
     if (permBadge) {
       if (typeof Notification === 'undefined') {
-        permBadge.textContent = 'ℹ️ Banner + Sonido (Notificaciones nativas no soportadas)';
+        permBadge.textContent = 'ℹ️ Banner + Sonido (Nativas no soportadas)';
         permBadge.className = 'alert-perm-pill';
+        if (enableBtn) enableBtn.textContent = '🔔 Activar Notificaciones en este Dispositivo';
+        renderAlertHelpBox('unsupported');
+      } else if (!window.isSecureContext) {
+        permBadge.textContent = 'ℹ️ Requiere HTTPS (Banner + Sonido activos)';
+        permBadge.className = 'alert-perm-pill';
+        if (enableBtn) enableBtn.textContent = '🔔 Activar Notificaciones en este Dispositivo';
+        renderAlertHelpBox('insecure');
       } else if (Notification.permission === 'granted') {
         permBadge.textContent = '✅ Activas en este dispositivo';
         permBadge.className = 'alert-perm-pill is-granted';
         if (enableBtn) enableBtn.textContent = '✅ Notificaciones Activadas';
+        renderAlertHelpBox('');
       } else if (Notification.permission === 'denied') {
-        permBadge.textContent = '🚫 Bloqueadas en el navegador (habilita en ajustes del sitio)';
+        permBadge.textContent = '🚫 Bloqueadas en este navegador';
         permBadge.className = 'alert-perm-pill is-denied';
-        if (enableBtn) enableBtn.textContent = '🔔 Revisar Permisos del Navegador';
+        if (enableBtn) enableBtn.textContent = '🔒 Ver cómo desbloquear en este equipo';
+        renderAlertHelpBox('denied');
       } else {
         permBadge.textContent = '⏳ Pendiente de activar';
         permBadge.className = 'alert-perm-pill';
-        if (enableBtn) enableBtn.textContent = '🔔 Activar Notificaciones en este Teléfono';
+        if (enableBtn) enableBtn.textContent = '🔔 Activar Notificaciones en este Dispositivo';
+        renderAlertHelpBox('');
       }
     }
   }
@@ -1692,8 +2148,8 @@
   }
 
   function sendNativeNewOrderNotification(newOrders, isTest = false) {
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    if (!Array.isArray(newOrders) || newOrders.length === 0) return;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
+    if (!Array.isArray(newOrders) || newOrders.length === 0) return false;
     const latest = newOrders[0];
     const storeRate = getActiveStoreRate();
     const totalUsd = Number(latest.totalUSD || 0);
@@ -1716,20 +2172,61 @@
       data: { url: './index.html#pedidos', orderId: latest.id }
     };
 
-    try {
-      if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
-        navigator.serviceWorker.ready.then(reg => {
-          if (reg && typeof reg.showNotification === 'function') {
-            return reg.showNotification(title, notifOpts);
-          }
-          new Notification(title, notifOpts);
-        }).catch(() => {
-          try { new Notification(title, notifOpts); } catch (e) {}
-        });
-      } else {
-        new Notification(title, notifOpts);
+    const fireDirectDesktopNotification = () => {
+      try {
+        const n = new Notification(title, notifOpts);
+        n.onclick = () => {
+          try { window.focus(); } catch (e) {}
+          navigateToPendingOrdersFromAlert();
+          try { n.close(); } catch (e) {}
+        };
+        return true;
+      } catch (e) {
+        return false;
       }
-    } catch (e) {}
+    };
+
+    // En PC/Escritorio disparar directamente new Notification() al instante (evita bloqueos si SW no está activo)
+    const isDesktop = !/Android|iPhone|iPad|iPod|Mobile/i.test((navigator && navigator.userAgent) || '');
+    if (isDesktop && fireDirectDesktopNotification()) {
+      return true;
+    }
+
+    // En móvil o fallback: intentar Service Worker con timeout de 800 ms -> respaldo directo new Notification()
+    try {
+      if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistration === 'function') {
+        let settled = false;
+        const fallbackTimer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          fireDirectDesktopNotification();
+        }, 800);
+
+        navigator.serviceWorker.getRegistration().then(reg => {
+          if (settled) return;
+          if (reg && typeof reg.showNotification === 'function') {
+            settled = true;
+            clearTimeout(fallbackTimer);
+            return reg.showNotification(title, notifOpts).catch(() => {
+              fireDirectDesktopNotification();
+            });
+          }
+          clearTimeout(fallbackTimer);
+          settled = true;
+          fireDirectDesktopNotification();
+        }).catch(() => {
+          clearTimeout(fallbackTimer);
+          if (!settled) {
+            settled = true;
+            fireDirectDesktopNotification();
+          }
+        });
+        return true;
+      }
+      return fireDirectDesktopNotification();
+    } catch (e) {
+      return fireDirectDesktopNotification();
+    }
   }
 
   function triggerNewOrderAlert(newOrders, opts = {}) {
@@ -1876,6 +2373,26 @@
         if (cc.ABOUT_SPACE_PHOTO_URL !== undefined) state.config.aboutSpacePhotoUrl = String(cc.ABOUT_SPACE_PHOTO_URL || '').trim();
         if (cc.ABOUT_SPACE_PHOTO_CAPTION !== undefined) state.config.aboutSpacePhotoCaption = String(cc.ABOUT_SPACE_PHOTO_CAPTION || '').trim();
         if (cc.ORDER_ALERT_EMAILS !== undefined) state.config.orderAlertEmails = String(cc.ORDER_ALERT_EMAILS || '').trim();
+        if (cc.TOP_ANNOUNCEMENT !== undefined && String(cc.TOP_ANNOUNCEMENT || '').trim()) {
+          const cleanAnn = cleanSheetText(cc.TOP_ANNOUNCEMENT).trim();
+          state.config.topAnnouncement = cleanAnn;
+          try {
+            const prevB = JSON.parse(localStorage.getItem('ty_banner_settings') || '{}');
+            prevB.topAnnouncement = cleanAnn;
+            localStorage.setItem('ty_banner_settings', JSON.stringify(prevB));
+          } catch (e) {}
+        }
+        if (cc.PAYMENT_SETTINGS_JSON) {
+          try {
+            const parsedPm = typeof cc.PAYMENT_SETTINGS_JSON === 'object'
+              ? cc.PAYMENT_SETTINGS_JSON
+              : JSON.parse(String(cc.PAYMENT_SETTINGS_JSON));
+            if (parsedPm && typeof parsedPm === 'object' && !Array.isArray(parsedPm)) {
+              state.config.paymentSettings = parsedPm;
+              localStorage.setItem('ty_payment_settings', JSON.stringify(parsedPm));
+            }
+          } catch (e) {}
+        }
         if (Number(cc.rateBCVEuro) > 0 && !state.config.rateBCVEuro) state.config.rateBCVEuro = Number(cc.rateBCVEuro);
         if (Number(cc.rateBinance) > 0 && !state.config.rateBinance) state.config.rateBinance = Number(cc.rateBinance);
         if (cc.whatsappNumber) state.config.whatsappNumber = String(cc.whatsappNumber);
@@ -1919,7 +2436,7 @@
   // ============================================================================
   // SINCRONIZACIÓN PERMANENTE CON GOOGLE SHEETS
   // ============================================================================
-  async function syncWithSheets(action, payload = null, silent = false) {
+  async function syncWithSheets(action, payload = null, silent = false, overrideAuthToken = '') {
     const apiUrl = state.config.sheetsApiUrl || DEFAULT_SHEETS_URL;
     if (!apiUrl || !apiUrl.startsWith('http')) {
       return { success: false, offline: true, message: "URL de Google Apps Script no configurada." };
@@ -1936,7 +2453,7 @@
         data: payload || {}
       };
       if (action !== 'auth_login') {
-        const token = getAdminAuthToken();
+        const token = overrideAuthToken || getAdminAuthToken();
         if (token) reqBody.authToken = token;
       }
       const requestOptions = {
@@ -1950,13 +2467,13 @@
       state.isSyncing = false;
 
       if (json && json.success) {
-        if (!silent && action !== 'get_all_data' && action !== 'upload_photo' && action !== 'auth_login') {
+        if (!silent && action !== 'get_all_data' && action !== 'upload_photo' && action !== 'auth_login' && action !== 'auth_verify') {
           showToast("¡Sincronizado con la nube exitosamente!", "success");
         }
         return { success: true, data: json.data };
       }
 
-      if (json && (json.code === 'AUTH_REQUIRED' || json.status === 401) && action !== 'auth_login') {
+      if (json && (json.code === 'AUTH_REQUIRED' || json.status === 401) && action !== 'auth_login' && action !== 'auth_verify') {
         handleLockSession(true);
         return { success: false, code: 'AUTH_REQUIRED', status: 401, error: json.error || 'Sesión expirada.' };
       }
@@ -4223,11 +4740,13 @@
       const itemLabel = it.tono ? `${it.nombre} (${it.tono})` : it.nombre;
       return `
         <tr>
-          <td>${qty}</td>
-          <td><strong>${escapeHtmlAdmin(itemLabel)}</strong></td>
-          <td>${formatBsVE(unitBs)}</td>
-          <td><strong>${formatBsVE(totalBs)}</strong></td>
-          <td>Ref. $${totalUSD.toFixed(2)}</td>
+          <td class="col-qty">${qty}</td>
+          <td class="col-desc"><strong>${escapeHtmlAdmin(itemLabel)}</strong></td>
+          <td class="col-unit">${formatBsVE(unitBs)}</td>
+          <td class="col-total">
+            <div><strong>${formatBsVE(totalBs)}</strong></div>
+            <div class="quote-ref-sub">Ref. $${totalUSD.toFixed(2)}</div>
+          </td>
         </tr>
       `;
     }).join('');
@@ -6271,14 +6790,14 @@
     const delivKmInput = document.getElementById('cfg-delivery-per-km');
     if (delivKmInput) delivKmInput.value = 0.50;
 
-    const cashDiscInput = document.getElementById('cfg-cash-discount');
-    if (cashDiscInput) cashDiscInput.value = 0;
-
-    const heroBgImgInput = document.getElementById('cfg-hero-bg-img');
-    if (heroBgImgInput) heroBgImgInput.value = state.config.heroBgImage || 'hero-banner-shelf.jpg';
-
-    const heroBgOpacityInput = document.getElementById('cfg-hero-bg-opacity');
-    if (heroBgOpacityInput) heroBgOpacityInput.value = state.config.heroBgOpacity !== undefined ? state.config.heroBgOpacity : 35;
+    // Anuncio barra superior de la tienda (sincronizado en Google Sheets v38.3)
+    try {
+      const bSettings = JSON.parse(localStorage.getItem('ty_banner_settings') || '{}');
+      const topAnnEl = document.getElementById('cfg-top-announcement');
+      if (topAnnEl) {
+        topAnnEl.value = state.config.topAnnouncement || bSettings.topAnnouncement || '📍 Delivery en Maracaibo con cobro según destino';
+      }
+    } catch (e) {}
 
     // Reglas del Club de Clientes VIP (Dueños)
     if (document.getElementById('cfg-vip-active')) {
@@ -6297,10 +6816,14 @@
       alertEmailsInp.value = state.config.orderAlertEmails || '';
     }
     updateAlertControlsUI();
+    refreshBiometricSecurityUI();
 
-    // Cuentas de Pago
+    // Cuentas de Pago (nube primero, luego localStorage)
     try {
-      const pmSettings = JSON.parse(localStorage.getItem('ty_payment_settings') || '{}');
+      const storedPm = JSON.parse(localStorage.getItem('ty_payment_settings') || '{}');
+      const pmSettings = (state.config && state.config.paymentSettings && Object.keys(state.config.paymentSettings).length > 0)
+        ? state.config.paymentSettings
+        : storedPm;
       const bankSelect = document.getElementById('cfg-pm-bank');
       if (bankSelect) {
         const savedBank = pmSettings.pmBank || 'Banesco (0134)';
@@ -6322,18 +6845,12 @@
       if (document.getElementById('cfg-cash-notes')) document.getElementById('cfg-cash-notes').value = pmSettings.cashNotes || 'Solo billetes en buen estado sin roturas.';
     } catch(e){}
 
-    // Banners & Textos
-    try {
-      const bSettings = JSON.parse(localStorage.getItem('ty_banner_settings') || '{}');
-      if (document.getElementById('cfg-banner-title')) document.getElementById('cfg-banner-title').value = bSettings.heroTitle || 'Insumos para uñas, belleza y cuidado personal';
-      if (document.getElementById('cfg-banner-desc')) document.getElementById('cfg-banner-desc').value = bSettings.heroDesc || 'Todo para tu mesa de trabajo: Esmaltes M&Y, Base Rubber, Geles Constructores, Spider Gel, Pinceles Liner y Kits para Principiantes con entrega inmediata en Maracaibo y envíos a toda Venezuela.';
-      if (document.getElementById('cfg-banner-quote')) document.getElementById('cfg-banner-quote').value = bSettings.heroQuote || 'Tiendas Yolo® — Maracaibo';
-      if (document.getElementById('cfg-top-announcement')) document.getElementById('cfg-top-announcement').value = bSettings.topAnnouncement || '📍 Delivery en Maracaibo con cobro según destino';
-    } catch(e){}
-
-    const curVer = localStorage.getItem('ty_system_version') || 'v3.2_Oficial';
     const lblVer = document.getElementById('lbl-system-version-active');
-    if (lblVer) lblVer.textContent = `Versión: ${curVer.slice(0, 12)}`;
+    if (lblVer) lblVer.textContent = `Versión: ${ADMIN_APP_VERSION} Oficial`;
+    const loginVer = document.getElementById('login-version-badge');
+    if (loginVer) loginVer.textContent = ADMIN_APP_VERSION;
+    const loginFootVer = document.getElementById('login-footer-version');
+    if (loginFootVer) loginFootVer.textContent = `Versión ${ADMIN_APP_VERSION} Oficial`;
   }
 
   // ============================================================================
@@ -6386,7 +6903,7 @@
   // EVENTOS Y PESTAÑAS
   // ============================================================================
   function setupEventListeners() {
-    // PIN Lock
+    // PIN Lock + Selector táctil de perfiles + Ojito Ver PIN + Biometría WebAuthn (v38.3)
     const btnUnlock = document.getElementById('btn-unlock-pin');
     if (btnUnlock) btnUnlock.addEventListener('click', handleUnlock);
 
@@ -6397,8 +6914,92 @@
       });
     }
 
+    document.querySelectorAll('.login-profile-card[data-login-user]').forEach(card => {
+      card.addEventListener('click', () => {
+        const uid = card.dataset.loginUser || 'carlos';
+        syncLoginProfileUI(uid);
+        const inp = document.getElementById('input-admin-pin');
+        if (inp) inp.focus();
+      });
+    });
+
+    const selectUserLegacy = document.getElementById('select-admin-user');
+    if (selectUserLegacy) {
+      selectUserLegacy.addEventListener('change', () => {
+        syncLoginProfileUI(selectUserLegacy.value);
+      });
+    }
+
+    const btnToggleLoginPin = document.getElementById('btn-toggle-login-pin');
+    if (btnToggleLoginPin && pinInput) {
+      btnToggleLoginPin.addEventListener('click', () => {
+        const isHidden = pinInput.type === 'password';
+        pinInput.type = isHidden ? 'text' : 'password';
+        const eyeIcon = document.getElementById('login-pin-eye-icon');
+        const eyeText = document.getElementById('login-pin-eye-text');
+        if (eyeIcon) eyeIcon.textContent = isHidden ? '🙈' : '👁️';
+        if (eyeText) eyeText.textContent = isHidden ? 'Ocultar' : 'Ver';
+        pinInput.focus();
+      });
+    }
+
+    const btnLoginBio = document.getElementById('btn-login-biometric');
+    if (btnLoginBio) btnLoginBio.addEventListener('click', handleBiometricLogin);
+
+    const btnLoginRefresh = document.getElementById('btn-login-force-refresh');
+    if (btnLoginRefresh) {
+      btnLoginRefresh.addEventListener('click', () => {
+        btnLoginRefresh.disabled = true;
+        btnLoginRefresh.textContent = '⏳ Actualizando...';
+        hardRefreshAdminApp();
+      });
+    }
+
+    const btnLoginTheme = document.getElementById('btn-login-toggle-theme');
+    if (btnLoginTheme) btnLoginTheme.addEventListener('click', toggleAdminTheme);
+
+    const btnEnableBio = document.getElementById('btn-enable-biometric');
+    if (btnEnableBio) btnEnableBio.addEventListener('click', registerBiometricForActiveUser);
+
+    const btnDisableBio = document.getElementById('btn-disable-biometric');
+    if (btnDisableBio) {
+      btnDisableBio.addEventListener('click', async () => {
+        const activeUid = normalizePinUserIdAdmin(sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'carlos');
+        removeBiometricEntry(activeUid);
+        await refreshBiometricSecurityUI();
+        await syncLoginProfileUI(activeUid);
+        showToast('🗑️ Huella / Face ID desactivada en este dispositivo.', 'info');
+      });
+    }
+
+    const btnBioBannerActivate = document.getElementById('btn-biometric-banner-activate');
+    if (btnBioBannerActivate) btnBioBannerActivate.addEventListener('click', registerBiometricForActiveUser);
+
+    const btnBioBannerDismiss = document.getElementById('btn-biometric-banner-dismiss');
+    if (btnBioBannerDismiss) {
+      btnBioBannerDismiss.addEventListener('click', () => {
+        const activeUid = normalizePinUserIdAdmin(sessionStorage.getItem('TY_ADMIN_ACTIVE_USER') || 'carlos');
+        try { localStorage.setItem(BIOMETRIC_DISMISS_PREFIX + activeUid, '1'); } catch (e) {}
+        const banner = document.getElementById('biometric-enroll-banner');
+        if (banner) banner.style.display = 'none';
+      });
+    }
+
+    // Botón flotante discreto Volver Arriba (scrollY > 420)
+    const btnScrollTop = document.getElementById('btn-admin-scroll-top');
+    if (btnScrollTop) {
+      const updateScrollTopVisibility = () => {
+        btnScrollTop.classList.toggle('is-visible', (window.scrollY || window.pageYOffset || 0) > 420);
+      };
+      window.addEventListener('scroll', updateScrollTopVisibility, { passive: true });
+      btnScrollTop.addEventListener('click', () => {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+      updateScrollTopVisibility();
+    }
+
     const btnLockSession = document.getElementById('btn-lock-session');
-    if (btnLockSession) btnLockSession.addEventListener('click', handleLockSession);
+    if (btnLockSession) btnLockSession.addEventListener('click', () => handleLockSession(false));
 
     // Header Controls Luxury
     const btnReportZ = document.getElementById('btn-topbar-report-z');
@@ -6427,17 +7028,14 @@
     // Modo Oscuro
     const btnTheme = document.getElementById('btn-toggle-theme');
     if (btnTheme) {
-      btnTheme.addEventListener('click', () => {
-        const isDark = document.body.classList.toggle('theme-dark');
-        document.documentElement.classList.toggle('theme-dark', isDark);
-        localStorage.setItem('TY_THEME', isDark ? 'dark' : 'light');
-      });
+      btnTheme.addEventListener('click', toggleAdminTheme);
     }
 
     if (localStorage.getItem('TY_THEME') === 'dark') {
       document.body.classList.add('theme-dark');
       document.documentElement.classList.add('theme-dark');
     }
+    updateThemeToggleUI();
 
     // Tabs
     document.querySelectorAll('.admin-tab-btn').forEach(btn => {
@@ -8012,20 +8610,39 @@
 
     const btnSaveComm = document.getElementById('btn-save-commercial-config');
     if (btnSaveComm) {
-      btnSaveComm.addEventListener('click', () => {
-        state.config.whatsappNumber = document.getElementById('cfg-whatsapp').value.trim();
+      btnSaveComm.addEventListener('click', async () => {
+        const waVal = document.getElementById('cfg-whatsapp') ? document.getElementById('cfg-whatsapp').value.trim() : '';
+        const annVal = document.getElementById('cfg-top-announcement') ? document.getElementById('cfg-top-announcement').value.trim() : '';
+        state.config.whatsappNumber = waVal || '584146553430';
         state.config.deliveryPerKm = 0.50;
         state.config.cashDiscountPercent = 0;
-        const heroBgImg = document.getElementById('cfg-hero-bg-img') ? document.getElementById('cfg-hero-bg-img').value.trim() : 'hero-banner-shelf.jpg';
-        state.config.heroBgImage = heroBgImg || 'hero-banner-shelf.jpg';
-        const heroOpacityVal = document.getElementById('cfg-hero-bg-opacity') ? parseInt(document.getElementById('cfg-hero-bg-opacity').value, 10) : 35;
-        state.config.heroBgOpacity = !isNaN(heroOpacityVal) ? heroOpacityVal : 35;
+        if (annVal) state.config.topAnnouncement = annVal;
+        try {
+          const prevB = JSON.parse(localStorage.getItem('ty_banner_settings') || '{}');
+          prevB.topAnnouncement = state.config.topAnnouncement || '';
+          localStorage.setItem('ty_banner_settings', JSON.stringify(prevB));
+        } catch (e) {}
         saveState();
         renderAdminDashboard();
         renderAllAdminModules();
-        syncWithSheets('update_config', { key: 'whatsappNumber', value: state.config.whatsappNumber }, true);
-        syncWithSheets('update_config', { key: 'cashDiscountPercent', value: state.config.cashDiscountPercent }, true);
-        showToast("💾 Parámetros y banner actualizados con éxito.", "success");
+
+        const prevTxt = btnSaveComm.textContent;
+        btnSaveComm.disabled = true;
+        btnSaveComm.textContent = '⏳ Guardando en la nube...';
+        try {
+          const [r1, r2] = await Promise.all([
+            syncWithSheets('update_config', { key: 'whatsappNumber', value: state.config.whatsappNumber }, true),
+            syncWithSheets('update_config', { key: 'TOP_ANNOUNCEMENT', value: state.config.topAnnouncement || '' }, true)
+          ]);
+          if ((r1 && r1.success) || (r2 && r2.success)) {
+            showToast('💾 Parámetros y anuncio superior guardados en la nube.', 'success');
+          } else {
+            showToast('💾 Parámetros guardados localmente (sin conexión a la nube en este momento).', 'info');
+          }
+        } finally {
+          btnSaveComm.disabled = false;
+          btnSaveComm.textContent = prevTxt;
+        }
       });
     }
 
@@ -8139,25 +8756,72 @@
 
     const btnEnableNotif = document.getElementById('btn-enable-order-notifications');
     if (btnEnableNotif) {
-      btnEnableNotif.addEventListener('click', async () => {
-        unlockAdminAudioContext();
+      btnEnableNotif.addEventListener('click', () => {
+        // Paso 1: validar soporte y contexto seguro de forma síncrona
         if (typeof Notification === 'undefined') {
-          showToast('ℹ️ Este navegador no soporta notificaciones nativas; seguirás recibiendo el banner visual y el sonido.', 'info');
+          unlockAdminAudioContext();
           updateAlertControlsUI();
+          showToast('ℹ️ Este navegador no soporta notificaciones nativas; el banner visual y el sonido siguen activos.', 'info');
           return;
         }
-        try {
-          const perm = await Notification.requestPermission();
+        if (!window.isSecureContext) {
+          unlockAdminAudioContext();
+          updateAlertControlsUI();
+          showToast('ℹ️ Las notificaciones del sistema requieren HTTPS. El banner y sonido siguen activos.', 'info');
+          return;
+        }
+        if (Notification.permission === 'denied') {
+          unlockAdminAudioContext();
+          updateAlertControlsUI();
+          renderAlertHelpBox('denied');
+          showToast('🔒 Permiso bloqueado en este navegador. Sigue la guía en pantalla (candado en la barra de dirección → Notificaciones → Permitir).', 'error');
+          return;
+        }
+        if (Notification.permission === 'granted') {
+          unlockAdminAudioContext();
+          updateAlertControlsUI();
+          playNewOrderChime();
+          showToast('✅ Las notificaciones ya están activadas en este dispositivo.', 'success');
+          return;
+        }
+
+        // Paso 2: invocar Notification.requestPermission() DIRECTA y SÍNCRONAMENTE como primera acción del click
+        const handlePermissionResult = (perm) => {
+          unlockAdminAudioContext();
           updateAlertControlsUI();
           if (perm === 'granted') {
             showToast('🔔 ¡Notificaciones activadas en este dispositivo!', 'success');
             playNewOrderChime();
+            sendNativeNewOrderNotification([{
+              id: 'ACTIVO',
+              cliente: 'Notificaciones activadas',
+              totalUSD: 0,
+              totalBs: 0
+            }], true);
           } else if (perm === 'denied') {
-            showToast('🚫 Permiso bloqueado. Habilita las notificaciones en la configuración de Chrome/Safari para este sitio.', 'error');
+            renderAlertHelpBox('denied');
+            showToast('🔒 Permiso bloqueado. Haz clic en el candado junto a la dirección web → Notificaciones → Permitir.', 'error');
           } else {
             showToast('ℹ️ Permiso pendiente. Puedes volver a intentarlo cuando desees.', 'info');
           }
+        };
+
+        try {
+          let handled = false;
+          const onPerm = (p) => {
+            if (handled) return;
+            handled = true;
+            handlePermissionResult(p);
+          };
+          const maybePromise = Notification.requestPermission(onPerm);
+          if (maybePromise && typeof maybePromise.then === 'function') {
+            maybePromise.then(onPerm).catch(() => {
+              showToast('⚠️ No se pudo solicitar permiso de notificaciones en este navegador.', 'error');
+            });
+          }
+          unlockAdminAudioContext();
         } catch (err) {
+          unlockAdminAudioContext();
           showToast('⚠️ No se pudo solicitar permiso de notificaciones en este dispositivo.', 'error');
         }
       });
@@ -8190,7 +8854,10 @@
           estado: 'Pendiente de verificación',
           origen: 'web'
         }], { isTest: true });
-        showToast('🧪 Alerta de prueba ejecutada (banner, sonido, vibración y notificación).', 'success');
+        const hasNative = (typeof Notification !== 'undefined' && Notification.permission === 'granted');
+        showToast(hasNative
+          ? '🧪 Alerta de prueba ejecutada (banner, sonido y notificación del sistema).'
+          : '🧪 Alerta en pantalla y sonido ejecutados (activa el permiso del navegador arriba para avisos del SO).', 'success');
       });
     }
 
@@ -8510,11 +9177,11 @@
     });
 
     // =========================================================================
-    // GUARDAR CUENTAS DE PAGO & TEXTOS DE BANNERS
+    // GUARDAR CUENTAS DE PAGO SINCRONIZADAS EN GOOGLE SHEETS (v38.3 + Code.gs v3.2)
     // =========================================================================
     const btnSavePayments = document.getElementById('btn-save-payments-config');
     if (btnSavePayments) {
-      btnSavePayments.addEventListener('click', () => {
+      btnSavePayments.addEventListener('click', async () => {
         const paymentSettings = {
           pmBank: document.getElementById('cfg-pm-bank') ? document.getElementById('cfg-pm-bank').value.trim() : 'Banesco (0134)',
           pmId: document.getElementById('cfg-pm-id') ? document.getElementById('cfg-pm-id').value.trim() : 'V-28123456',
@@ -8525,23 +9192,27 @@
           cashNotes: document.getElementById('cfg-cash-notes') ? document.getElementById('cfg-cash-notes').value.trim() : 'Solo billetes en buen estado.'
         };
         localStorage.setItem('ty_payment_settings', JSON.stringify(paymentSettings));
+        state.config.paymentSettings = paymentSettings;
         state.config.paymentInfo = `${paymentSettings.pmBank} | ${paymentSettings.pmId} | ${paymentSettings.pmPhone} | Binance ID: ${paymentSettings.binanceId}`;
         saveState();
-        showToast('✅ Cuentas de pago guardadas y sincronizadas.');
-      });
-    }
 
-    const btnSaveBanners = document.getElementById('btn-save-banners-config');
-    if (btnSaveBanners) {
-      btnSaveBanners.addEventListener('click', () => {
-        const bannerSettings = {
-          heroTitle: document.getElementById('cfg-banner-title') ? document.getElementById('cfg-banner-title').value.trim() : '',
-          heroDesc: document.getElementById('cfg-banner-desc') ? document.getElementById('cfg-banner-desc').value.trim() : '',
-          heroQuote: document.getElementById('cfg-banner-quote') ? document.getElementById('cfg-banner-quote').value.trim() : '',
-          topAnnouncement: document.getElementById('cfg-top-announcement') ? document.getElementById('cfg-top-announcement').value.trim() : ''
-        };
-        localStorage.setItem('ty_banner_settings', JSON.stringify(bannerSettings));
-        showToast('✅ Banners y textos de la tienda guardados.');
+        const prevTxt = btnSavePayments.textContent;
+        btnSavePayments.disabled = true;
+        btnSavePayments.textContent = '⏳ Guardando en la nube...';
+        try {
+          const res = await syncWithSheets('update_config', {
+            key: 'PAYMENT_SETTINGS_JSON',
+            value: JSON.stringify(paymentSettings)
+          }, true);
+          if (res && res.success) {
+            showToast('✅ Cuentas de pago guardadas y sincronizadas en la nube para todos tus clientes.', 'success');
+          } else {
+            showToast('💾 Guardado localmente; verifica conexión o Code.gs v3.2 para sincronizar con la nube.', 'info');
+          }
+        } finally {
+          btnSavePayments.disabled = false;
+          btnSavePayments.textContent = prevTxt;
+        }
       });
     }
 
@@ -8549,7 +9220,7 @@
     // FORZAR ACTUALIZACIÓN EN DISPOSITIVOS (BORRADO DE CACHÉ PWA)
     // =========================================================================
     function triggerDeviceForceRefresh() {
-      const newVersion = 'v3.2_' + Date.now();
+      const newVersion = `${ADMIN_APP_VERSION}_${Date.now()}`;
       localStorage.setItem('ty_system_version', newVersion);
 
       if ('caches' in window) {
@@ -8562,7 +9233,7 @@
       }
 
       const lblVer = document.getElementById('lbl-system-version-active');
-      if (lblVer) lblVer.textContent = `Versión: ${newVersion.slice(0, 10)} Oficial`;
+      if (lblVer) lblVer.textContent = `Versión: ${ADMIN_APP_VERSION} Oficial`;
 
       showToast('🔄 ¡Caché invalidada! Todos los teléfonos y computadoras descargarán la versión nueva inmediatamente.', 'success');
     }
