@@ -3502,7 +3502,7 @@ body.theme-dark .footer-col-title {
   50% { transform: scale(1.04); box-shadow: 0 4px 14px rgba(199, 115, 131, 0.55); }
 }
 
-/* BOTÓN MI CUENTA / CLUB YOLO */
+/* BOTÓN MI CUENTA */
 .account-btn {
   background: var(--bg-subtle);
   border: 1px solid var(--border-light);
@@ -4117,7 +4117,7 @@ body.theme-dark .payment-box-heading {
   color: #a8a29e;
 }
 
-/* CLUB YOLO & PERFIL */
+/* MI CUENTA & PERFIL */
 .account-modal-window {
   width: 94%;
   max-width: 520px;
@@ -4180,7 +4180,7 @@ body.theme-dark .payment-box-heading {
   color: var(--text-main);
 }
 
-.vip-badge {
+.client-level-badge {
   display: inline-block;
   background: linear-gradient(135deg, var(--ty-butter-yellow-light), var(--ty-butter-yellow));
   color: var(--ty-butter-yellow-text);
@@ -7121,29 +7121,6 @@ body.theme-dark .client-session-status-pill {
   background: #10b981;
   box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25);
   flex-shrink: 0;
-}
-
-.vip-progress-card {
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-rose);
-  border-radius: var(--radius-md);
-  padding: 10px 12px;
-  margin: 12px 0;
-}
-
-.vip-progress-track {
-  width: 100%;
-  height: 8px;
-  background: rgba(213, 133, 172, 0.22);
-  border-radius: 999px;
-  overflow: hidden;
-}
-
-.vip-progress-fill {
-  height: 100%;
-  background: linear-gradient(90deg, #d585ac, #9e3c71);
-  border-radius: 999px;
-  transition: width 0.35s ease;
 }
 
 .cart-guest-login-banner {
@@ -10945,5 +10922,472 @@ body.theme-dark .alert-help-box.is-info {
   }
   .login-footer-row {
     justify-content: center;
+  }
+}
+
+/* ============================================================================
+ * v38.4 — NOTA DE ENTREGA ESTILO TICKET DE MÁQUINA FISCAL (PANEL ADMIN + TIENDA)
+ * ============================================================================ */
+
+/* Toggle entre Ticket Fiscal (isReceipt=true) y Cotización Formal (isReceipt=false) */
+.printable-quote-document.is-fiscal-ticket .formal-quote-only {
+  display: none !important;
+}
+
+.printable-quote-document:not(.is-fiscal-ticket) .fiscal-ticket-only {
+  display: none !important;
+}
+
+/* Ventana del modal en modo Ticket Fiscal (encabezado limpio en 2 filas PC y móvil) */
+.quote-modal-window.is-fiscal-ticket {
+  max-width: 472px;
+}
+
+.quote-modal-window.is-fiscal-ticket .quote-modal-header {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 12px 16px;
+}
+
+.quote-modal-window.is-fiscal-ticket .quote-modal-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.quote-modal-window.is-fiscal-ticket .quote-modal-header-top .modal-title {
+  order: 0;
+  font-size: 1rem;
+  line-height: 1.25;
+}
+
+.quote-modal-window.is-fiscal-ticket .quote-modal-close-btn {
+  order: 0;
+}
+
+.quote-modal-window.is-fiscal-ticket .quote-modal-header-actions {
+  order: 0;
+  width: 100%;
+  gap: 8px;
+}
+
+.quote-modal-window.is-fiscal-ticket .quote-hdr-action-btn {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* Fondo neutro del área desplazable alrededor del ticket en PC */
+.printable-quote-document.is-fiscal-ticket,
+body.theme-dark .printable-quote-document.is-fiscal-ticket,
+html.theme-dark .printable-quote-document.is-fiscal-ticket {
+  background-color: #f6f2f4 !important;
+  color: #1c1917 !important;
+  padding: 16px;
+}
+
+/* Tarjeta papel blanco estilo Ticket de Máquina Fiscal (inmune a Modo Oscuro) */
+.printable-quote-document.is-fiscal-ticket .ft-paper-card,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-paper-card,
+html.theme-dark .printable-quote-document.is-fiscal-ticket .ft-paper-card {
+  max-width: 440px;
+  width: 100%;
+  margin: 0 auto;
+  background-color: #ffffff !important;
+  color: #1c1917 !important;
+  border: 1px dashed #d6d3d1 !important;
+  border-radius: 10px;
+  padding: 20px 18px;
+  box-shadow: 0 4px 18px rgba(28, 25, 23, 0.08);
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  box-sizing: border-box;
+}
+
+/* Cabecera centrada tipo ticket */
+.printable-quote-document.is-fiscal-ticket .ft-header {
+  text-align: center;
+  border-bottom: 2px dashed #e7e5e4 !important;
+  padding-bottom: 14px;
+  margin-bottom: 12px;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-logo {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  object-fit: cover;
+  margin: 0 auto 8px;
+  display: block;
+  border: 1.5px solid #f1dce6;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-store-name,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-store-name {
+  font-family: var(--font-serif, 'Playfair Display', Georgia, serif);
+  font-size: 1.32rem;
+  font-weight: 800;
+  color: #b55b80 !important;
+  margin: 0 0 3px;
+  letter-spacing: 0.03em;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-slogan,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-slogan {
+  font-size: 0.77rem;
+  color: #57534e !important;
+  margin: 0 0 3px;
+  line-height: 1.35;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-location,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-location {
+  font-size: 0.72rem;
+  color: #78716c !important;
+  margin: 0;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+/* Píldoras de estado (Confirmado / Pendiente / Anulada) — inmunes a Modo Oscuro */
+.printable-quote-document.is-fiscal-ticket .ticket-badge-pill,
+.delivery-ticket-container .ticket-badge-pill {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 5px 12px;
+  border-radius: 999px;
+  margin-top: 9px;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+}
+
+.printable-quote-document.is-fiscal-ticket .ticket-badge-pill.is-confirmed,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ticket-badge-pill.is-confirmed,
+body.theme-dark .delivery-ticket-container .ticket-badge-pill {
+  background-color: #dcfce7 !important;
+  color: #166534 !important;
+  border: 1px solid #bbf7d0 !important;
+}
+
+.printable-quote-document.is-fiscal-ticket .ticket-badge-pill.is-pending,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ticket-badge-pill.is-pending {
+  background-color: #fef3c7 !important;
+  color: #92400e !important;
+  border: 1px solid #fde68a !important;
+}
+
+.printable-quote-document.is-fiscal-ticket .ticket-badge-pill.is-void,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ticket-badge-pill.is-void {
+  background-color: #fee2e2 !important;
+  color: #991b1b !important;
+  border: 1px solid #fecaca !important;
+}
+
+/* Cuadrícula 2 columnas compacta tipo ticket */
+.printable-quote-document.is-fiscal-ticket .ft-meta-grid,
+.delivery-ticket-container .ticket-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 10px;
+  font-size: 0.77rem;
+  line-height: 1.35;
+  border-bottom: 2px dashed #e7e5e4 !important;
+  padding-bottom: 11px;
+  margin-bottom: 11px;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-meta-grid > div,
+.delivery-ticket-container .ticket-meta-grid > div {
+  min-width: 0;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-meta-grid strong,
+.printable-quote-document.is-fiscal-ticket .ft-meta-grid span,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-meta-grid strong,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-meta-grid span {
+  color: #1c1917 !important;
+}
+
+/* Bloque Datos del Cliente */
+.printable-quote-document.is-fiscal-ticket .ft-client-box {
+  font-size: 0.78rem;
+  line-height: 1.42;
+  border-bottom: 2px dashed #e7e5e4 !important;
+  padding-bottom: 11px;
+  margin-bottom: 10px;
+}
+
+.printable-quote-document.is-fiscal-ticket .ticket-subheading,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ticket-subheading,
+body.theme-dark .delivery-ticket-container .ticket-subheading {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #b55b80 !important;
+  letter-spacing: 0.05em;
+  margin: 0 0 5px;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-client-box p,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-client-box p,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-client-box strong,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-client-box span {
+  margin: 2px 0;
+  color: #1c1917 !important;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* Tabla limpia tipo ticket (4 columnas fijas sin cortes laterales en 360px) */
+.printable-quote-document.is-fiscal-ticket .ft-table-wrap,
+.delivery-ticket-container .ticket-items-table-wrap {
+  width: 100%;
+  overflow-x: hidden;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-items-table,
+.delivery-ticket-container .ticket-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 0.76rem;
+  margin: 6px 0 8px;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-items-table th,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-items-table th,
+body.theme-dark .delivery-ticket-container .ticket-table th {
+  border-bottom: 1px solid #d6d3d1 !important;
+  padding: 5px 3px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #57534e !important;
+  background: transparent !important;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-items-table td,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-items-table td {
+  padding: 6px 3px;
+  border-bottom: 1px solid #f5f5f4 !important;
+  vertical-align: top;
+  color: #1c1917 !important;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-items-table .ft-col-qty {
+  width: 11%;
+  text-align: center;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-items-table .ft-col-item {
+  width: 35%;
+  text-align: left;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-items-table .ft-col-unit {
+  width: 27%;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-items-table .ft-col-total {
+  width: 27%;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-ref-sub,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-ref-sub {
+  display: block;
+  font-size: 0.67rem;
+  font-weight: 500;
+  color: #78716c !important;
+  line-height: 1.25;
+}
+
+/* Totales tipo ticket */
+.printable-quote-document.is-fiscal-ticket .ft-totals {
+  border-top: 2px dashed #e7e5e4 !important;
+  padding-top: 10px;
+  margin-top: 8px;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-totals .ticket-total-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.8rem;
+  margin: 4px 0;
+  color: #1c1917 !important;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-total-val-col {
+  text-align: right;
+  min-width: 0;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-discount-row,
+.printable-quote-document.is-fiscal-ticket .ft-discount-row span,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-discount-row,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-discount-row span {
+  color: #047857 !important;
+  font-weight: 700;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-grand-row {
+  border-top: 2px dashed #d6d3d1 !important;
+  padding-top: 8px;
+  margin-top: 8px;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-grand-row > strong,
+.printable-quote-document.is-fiscal-ticket .ft-grand-numbers > strong,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-grand-row > strong,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-grand-numbers > strong,
+body.theme-dark .delivery-ticket-container .ticket-total-row.total-highlight,
+body.theme-dark .delivery-ticket-container .ticket-total-row.total-highlight strong {
+  color: #9e3c71 !important;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-grand-ref,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-grand-ref {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #6b2149 !important;
+}
+
+/* Pie de ticket centrado */
+.printable-quote-document.is-fiscal-ticket .ft-footer {
+  text-align: center;
+  margin-top: 14px;
+  border-top: 2px dashed #e7e5e4 !important;
+  padding-top: 11px;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-footer .ticket-barcode,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-footer .ticket-barcode {
+  font-family: monospace;
+  letter-spacing: 3px;
+  font-size: 0.85rem;
+  color: #a8a29e !important;
+  margin: 0 0 4px;
+}
+
+.printable-quote-document.is-fiscal-ticket .ft-footer .ticket-footer-thanks,
+body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-footer .ticket-footer-thanks,
+body.theme-dark .delivery-ticket-container .ticket-footer-thanks {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #78716c !important;
+  margin: 0;
+}
+
+body.theme-dark .delivery-ticket-container .ticket-store-name {
+  color: #b55b80 !important;
+}
+
+body.theme-dark .delivery-ticket-container .ticket-slogan,
+body.theme-dark .delivery-ticket-container .ticket-location {
+  color: #57534e !important;
+}
+
+/* Tabla de Nota de Entrega Tienda Pública (#modal-delivery-note) en 360px sin recortes */
+.delivery-ticket-container .ticket-table th:nth-child(1),
+.delivery-ticket-container .ticket-table td:nth-child(1) {
+  width: 13%;
+  text-align: center;
+}
+
+.delivery-ticket-container .ticket-table th:nth-child(2),
+.delivery-ticket-container .ticket-table td:nth-child(2) {
+  width: 35%;
+  text-align: left;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.delivery-ticket-container .ticket-table th:nth-child(3),
+.delivery-ticket-container .ticket-table td:nth-child(3) {
+  width: 26%;
+  text-align: right;
+  word-break: break-word;
+}
+
+.delivery-ticket-container .ticket-table th:nth-child(4),
+.delivery-ticket-container .ticket-table td:nth-child(4) {
+  width: 26%;
+  text-align: right;
+  word-break: break-word;
+}
+
+@media screen and (max-width: 680px) {
+  .quote-modal-window.is-fiscal-ticket {
+    max-width: 100%;
+    width: 100%;
+  }
+  .printable-quote-document.is-fiscal-ticket,
+  body.theme-dark .printable-quote-document.is-fiscal-ticket,
+  html.theme-dark .printable-quote-document.is-fiscal-ticket {
+    padding: 10px 8px;
+  }
+  .printable-quote-document.is-fiscal-ticket .ft-paper-card,
+  body.theme-dark .printable-quote-document.is-fiscal-ticket .ft-paper-card {
+    padding: 15px 11px;
+    border-radius: 8px;
+  }
+  .printable-quote-document.is-fiscal-ticket .ft-items-table,
+  .delivery-ticket-container .ticket-table {
+    font-size: 0.7rem;
+  }
+  .printable-quote-document.is-fiscal-ticket .ft-items-table th,
+  .printable-quote-document.is-fiscal-ticket .ft-items-table td,
+  .delivery-ticket-container .ticket-table th,
+  .delivery-ticket-container .ticket-table td {
+    padding: 5px 2px;
+  }
+  .printable-quote-document.is-fiscal-ticket .ft-ref-sub {
+    font-size: 0.64rem;
+  }
+}
+
+@media print {
+  body.printing-admin-quote-only * {
+    visibility: hidden !important;
+  }
+  body.printing-admin-quote-only #modal-quote-viewer,
+  body.printing-admin-quote-only #modal-quote-viewer #printable-quote-area,
+  body.printing-admin-quote-only #modal-quote-viewer #printable-quote-area * {
+    visibility: visible !important;
+  }
+  body.printing-admin-quote-only #modal-quote-viewer {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  body.printing-admin-quote-only #modal-quote-viewer .quote-modal-header {
+    display: none !important;
+  }
+  body.printing-admin-quote-only #printable-quote-area.is-fiscal-ticket {
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+  body.printing-admin-quote-only #printable-quote-area.is-fiscal-ticket .ft-paper-card {
+    max-width: 380px !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    border: 1px dashed #444444 !important;
+    page-break-inside: avoid !important;
   }
 }
