@@ -1,8 +1,8 @@
 /**
  * ============================================================================
- * TIENDAS YOLO® — BACKOFFICE & GESTIÓN ADMINISTRATIVA (admin.js)
- * Panel de Gestión, Finanzas Completas, Pedidos, Inventario con SKU Único,
- * CRM de Manicuristas, Mostrador Rápido y Cierre de Caja Diario (Reporte Z)
+ * TIENDAS YOLO® — BACKOFFICE & GESTIÓN ADMINISTRATIVA (admin.js v38.2)
+ * Panel de Gestión, Finanzas Completas, Pedidos, Comprobantes Cloud, Alertas
+ * en Tiempo Real, Inventario con SKU Único, CRM de Clientes y Reporte Z
  * ============================================================================
  */
 
@@ -13,6 +13,8 @@
   const PIN_SESSION_KEY = 'TY_ADMIN_AUTH';
   const AUTH_TOKEN_KEY = 'TY_ADMIN_AUTH_TOKEN';
   const USER_ROLE_KEY = 'TY_ADMIN_USER_ROLE';
+  const SEEN_ORDERS_KEY = 'TY_ADMIN_SEEN_ORDERS_V1';
+  const ALERT_SOUND_KEY = 'TY_ADMIN_ALERT_SOUND_ON';
   const DEFAULT_SHEETS_URL = "https://script.google.com/macros/s/AKfycby7q4Lyy_RF3qFjW2jdzKVqKQHODW2tMTBEBbG4EcFXosdrzE_iOCxeodVWYis0_-1QCQ/exec";
   const PUBLIC_STORE_URL = "https://moigon2408xp-pixel.github.io/Tiendas-Yolo/";
   const BCV_API_URL = "https://ve.dolarapi.com/v1/dolares/oficial";
@@ -91,8 +93,41 @@
   }
 
   function cleanSheetText(val) {
-    const s = String(val === undefined || val === null ? '' : val).trim();
-    return isSheetFormulaError(s) ? '' : s;
+    let s = String(val === undefined || val === null ? '' : val).trim();
+    if (isSheetFormulaError(s)) return '';
+    return s.replace(/^'+(?=[=+\-@\t\r\n])/, '');
+  }
+
+  function formatClientLevelLabel(raw) {
+    const s = cleanSheetText(raw);
+    if (!s) return '⭐ Cliente Yolo';
+    return s.replace(/\bmanicuristas?\b/gi, 'Cliente');
+  }
+
+  function extractDriveFileIdAdmin(url) {
+    const s = String(url || '').trim();
+    if (!s) return '';
+    const m1 = s.match(/[?&]id=([a-zA-Z0-9_-]{15,})/);
+    if (m1) return m1[1];
+    const m2 = s.match(/\/d\/([a-zA-Z0-9_-]{15,})/);
+    if (m2) return m2[1];
+    return '';
+  }
+
+  function sanitizeVoucherUrlAdmin(url) {
+    const s = cleanSheetText(url);
+    if (!s || s.length > 2500000) return '';
+    const lower = s.toLowerCase();
+    if (lower.startsWith('javascript:') || lower.startsWith('vbscript:') || lower.startsWith('data:text/html')) {
+      return '';
+    }
+    if (/^https:\/\/[^\s"'<>]+$/i.test(s) && s.length <= 500) {
+      return s;
+    }
+    if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(s)) {
+      return s;
+    }
+    return '';
   }
 
   function normalizePaymentAccount(raw) {
@@ -1065,7 +1100,7 @@
       state.config.bcvSyncMode = 'bcv_direct';
     }
 
-    // Seed de Manicuristas / CRM si está vacío para dar valor inmediato (solo primera vez)
+    // Seed de Clientes / CRM si está vacío para dar valor inmediato (solo primera vez)
     const clientsSeeded = localStorage.getItem('TY_CLIENTS_SEEDED');
     if (!state.clients || (!clientsSeeded && state.clients.length === 0)) {
       state.clients = [
@@ -1108,7 +1143,7 @@
           telefono: "0416-5551234",
           salonNegocio: "Karla Acrílicas Studio",
           zonaMaracaibo: "San Francisco",
-          nivelFidelidad: "Manicurista Frecuente (5% desc.)",
+          nivelFidelidad: "Cliente Frecuente (5% desc.)",
           totalPedidos: 8,
           totalCompradoUSD: 185.00,
           instagram: "@karla.acrilicas"
@@ -1279,7 +1314,18 @@
 
   function normalizeSheetOrder(r) {
     if (!r) return null;
-    if (r.id && r.cliente !== undefined && Array.isArray(r.items)) return r;
+    if (r.id && r.cliente !== undefined && Array.isArray(r.items)) {
+      const localVoucher = sanitizeVoucherUrlAdmin(r.comprobanteURL || r.voucherImg || r.Comprobante_URL || '');
+      return Object.assign({}, r, {
+        cliente: cleanSheetText(r.cliente || 'Cliente') || 'Cliente',
+        telefono: cleanSheetText(r.telefono || r.clientPhone || ''),
+        salon: cleanSheetText(r.salon || ''),
+        direccion: cleanSheetText(r.direccion || ''),
+        referenciaPago: cleanSheetText(r.referenciaPago || ''),
+        voucherImg: localVoucher || null,
+        comprobanteURL: /^https:\/\//i.test(localVoucher) ? localVoucher : ''
+      });
+    }
     const id = String(r.ID_Pedido || r.id || '').trim();
     if (!id) return null;
     const modalidad = String(r.Modalidad_Entrega || r.tipoEntrega || r.modalidadEntrega || '').trim();
@@ -1321,11 +1367,12 @@
     const cleanTel = cleanSheetText(rawTel);
     const distKm = Number(r.Distancia_Km || r.deliveryKm || r.deliveryDistanceKm || 0) || null;
     const merchNetUSD = Math.max(0, subtotalUSD - descuentoUSD);
+    const voucherUrl = sanitizeVoucherUrlAdmin(r.Comprobante_URL || r.comprobanteURL || r.voucherImg || '');
 
     return {
       id,
       fecha: fechaIso,
-      cliente: cleanSheetText(r.Cliente || r.cliente || 'Clienta') || 'Clienta',
+      cliente: cleanSheetText(r.Cliente || r.cliente || 'Cliente') || 'Cliente',
       telefono: cleanTel,
       telefonoError: phoneErr,
       salon: cleanSheetText(r.Salon_Negocio || r.salon || ''),
@@ -1347,6 +1394,8 @@
       gananciaEstUSD: merchNetUSD - costoTotalUSD,
       estado: String(r.Estado || r.estado || 'Confirmado').trim(),
       notas: cleanSheetText(notas),
+      voucherImg: voucherUrl || null,
+      comprobanteURL: /^https:\/\//i.test(voucherUrl) ? voucherUrl : '',
       origen: isDirect ? 'directa' : 'web',
       canalVenta: canal,
       items
@@ -1395,6 +1444,11 @@
     if (!r) return null;
     if (r.id && r.nombre !== undefined && r.salonNegocio !== undefined) {
       if (isSheetFormulaError(r.telefono)) { r.telefono = ''; r.telefonoError = true; }
+      r.telefono = cleanSheetText(r.telefono || '');
+      r.nombre = cleanSheetText(r.nombre || 'Cliente') || 'Cliente';
+      r.instagram = cleanSheetText(r.instagram || '');
+      r.salonNegocio = cleanSheetText(r.salonNegocio || '');
+      r.nivelFidelidad = formatClientLevelLabel(r.nivelFidelidad || '⭐ Cliente Yolo');
       return r;
     }
     const nombre = cleanSheetText(r.Nombre || r.nombre || '');
@@ -1404,7 +1458,7 @@
     if (!nombre && !telefono) return null;
     return {
       id: String(r.ID_Cliente || r.id || ('CLI-' + Date.now())).trim(),
-      nombre: nombre || 'Clienta',
+      nombre: nombre || 'Cliente',
       telefono,
       telefonoError,
       instagram: cleanSheetText(r.Instagram || r.instagram || ''),
@@ -1412,7 +1466,7 @@
       zonaMaracaibo: cleanSheetText(r.Zona_Maracaibo || r.zonaMaracaibo || 'Maracaibo') || 'Maracaibo',
       totalPedidos: Number(r.Total_Pedidos || r.totalPedidos || 1),
       totalCompradoUSD: Number(r.Total_Comprado_USD || r.totalCompradoUSD || 0),
-      nivelFidelidad: String(r.Nivel_Fidelidad || r.nivelFidelidad || 'Manicurista').trim(),
+      nivelFidelidad: formatClientLevelLabel(r.Nivel_Fidelidad || r.nivelFidelidad || '⭐ Cliente Yolo'),
       notas: cleanSheetText(r.Notas || r.notas || '')
     };
   }
@@ -1428,10 +1482,22 @@
       if (!k) return;
       const existing = map.get(k);
       if (existing) {
-        // Preservar campos locales enriquecidos (items con IDs/costos, voucher, deliveryKm)
+        // Priorizar URL de comprobante en la nube (https://) sobre base64 local
+        const cloudVoucher = sanitizeVoucherUrlAdmin(item.comprobanteURL || item.voucherImg || '');
+        const localVoucher = sanitizeVoucherUrlAdmin(existing.comprobanteURL || existing.voucherImg || '');
+        const preferredVoucher =
+          (/^https:\/\//i.test(cloudVoucher) ? cloudVoucher : '') ||
+          (/^https:\/\//i.test(localVoucher) ? localVoucher : '') ||
+          cloudVoucher ||
+          localVoucher ||
+          null;
+        const preferredComprobanteUrl = /^https:\/\//i.test(preferredVoucher || '') ? preferredVoucher : '';
+
+        // Preservar campos locales enriquecidos (items con IDs/costos, deliveryKm)
         map.set(k, Object.assign({}, item, {
           items: (Array.isArray(existing.items) && existing.items.length > 0 && existing.items.some(i => i.id)) ? existing.items : item.items,
-          voucherImg: existing.voucherImg || item.voucherImg || null,
+          voucherImg: preferredVoucher,
+          comprobanteURL: preferredComprobanteUrl,
           costoTotalUSD: existing.costoTotalUSD !== undefined ? existing.costoTotalUSD : item.costoTotalUSD,
           gananciaEstUSD: existing.gananciaEstUSD !== undefined ? existing.gananciaEstUSD : item.gananciaEstUSD,
           origen: existing.origen || item.origen,
@@ -1455,10 +1521,328 @@
     });
   }
 
-  async function syncCatalogFromCloudAdmin(silent = true) {
+  // ============================================================================
+  // MOTOR DE ALERTAS EN TIEMPO REAL DE NUEVOS PEDIDOS (v38.2)
+  // ============================================================================
+  let adminAudioCtx = null;
+  let lastOrderPollAt = 0;
+  let orderPollIntervalId = null;
+
+  function unlockAdminAudioContext() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!adminAudioCtx) adminAudioCtx = new AudioCtx();
+      if (adminAudioCtx.state === 'suspended') {
+        adminAudioCtx.resume().catch(() => {});
+      }
+      return adminAudioCtx;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function isAlertSoundEnabled() {
+    try {
+      const val = localStorage.getItem(ALERT_SOUND_KEY);
+      return val === null ? true : val !== 'false';
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function setAlertSoundEnabled(enabled) {
+    try {
+      localStorage.setItem(ALERT_SOUND_KEY, enabled ? 'true' : 'false');
+    } catch (e) {}
+    updateAlertControlsUI();
+  }
+
+  function playNewOrderChime() {
+    if (!isAlertSoundEnabled()) return false;
+    try {
+      const ctx = unlockAdminAudioContext();
+      if (!ctx) return false;
+      const now = ctx.currentTime + 0.02;
+      const notes = [1046.5, 1318.51, 1567.98]; // C6 -> E6 -> G6 (timbre armónico caja)
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+        gain.gain.setValueAtTime(0.0001, now + idx * 0.11);
+        gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.11 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.11 + 0.34);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.11);
+        osc.stop(now + idx * 0.11 + 0.36);
+      });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function getSeenOrdersState() {
+    try {
+      const raw = localStorage.getItem(SEEN_ORDERS_KEY);
+      if (raw === null) return { initialized: false, ids: new Set() };
+      const parsed = JSON.parse(raw);
+      return {
+        initialized: true,
+        ids: new Set(Array.isArray(parsed) ? parsed.map(String) : [])
+      };
+    } catch (e) {
+      return { initialized: false, ids: new Set() };
+    }
+  }
+
+  function saveSeenOrdersSet(idSet) {
+    try {
+      const arr = Array.from(idSet).slice(-600);
+      localStorage.setItem(SEEN_ORDERS_KEY, JSON.stringify(arr));
+    } catch (e) {}
+  }
+
+  function markOrderAsSeenAdmin(orderId) {
+    const idStr = String(orderId || '').trim();
+    if (!idStr) return;
+    const seen = getSeenOrdersState();
+    seen.ids.add(idStr);
+    saveSeenOrdersSet(seen.ids);
+  }
+
+  function updateAdminAppBadge() {
+    try {
+      const pendingCount = (state.orders || []).filter(o => isOrderPending(o)).length;
+      if (typeof navigator !== 'undefined') {
+        if (pendingCount > 0 && typeof navigator.setAppBadge === 'function') {
+          navigator.setAppBadge(pendingCount).catch(() => {});
+        } else if (pendingCount === 0 && typeof navigator.clearAppBadge === 'function') {
+          navigator.clearAppBadge().catch(() => {});
+        }
+      }
+    } catch (e) {}
+  }
+
+  function updateAlertControlsUI() {
+    const soundOn = isAlertSoundEnabled();
+    const bellBtn = document.getElementById('btn-topbar-order-alerts');
+    const bellIcon = document.getElementById('topbar-alert-bell-icon');
+    const soundToggle = document.getElementById('cfg-alert-sound-toggle');
+    const permBadge = document.getElementById('cfg-alert-perm-status');
+    const enableBtn = document.getElementById('btn-enable-order-notifications');
+
+    if (bellIcon) bellIcon.textContent = soundOn ? '🔔' : '🔕';
+    if (bellBtn) {
+      bellBtn.classList.toggle('is-muted', !soundOn);
+      bellBtn.title = soundOn
+        ? '🔔 Alertas de nuevos pedidos activas (Toca para configurar o probar)'
+        : '🔕 Sonido de alertas silenciado (Toca para activar o configurar)';
+    }
+    if (soundToggle) soundToggle.checked = soundOn;
+
+    if (permBadge) {
+      if (typeof Notification === 'undefined') {
+        permBadge.textContent = 'ℹ️ Banner + Sonido (Notificaciones nativas no soportadas)';
+        permBadge.className = 'alert-perm-pill';
+      } else if (Notification.permission === 'granted') {
+        permBadge.textContent = '✅ Activas en este dispositivo';
+        permBadge.className = 'alert-perm-pill is-granted';
+        if (enableBtn) enableBtn.textContent = '✅ Notificaciones Activadas';
+      } else if (Notification.permission === 'denied') {
+        permBadge.textContent = '🚫 Bloqueadas en el navegador (habilita en ajustes del sitio)';
+        permBadge.className = 'alert-perm-pill is-denied';
+        if (enableBtn) enableBtn.textContent = '🔔 Revisar Permisos del Navegador';
+      } else {
+        permBadge.textContent = '⏳ Pendiente de activar';
+        permBadge.className = 'alert-perm-pill';
+        if (enableBtn) enableBtn.textContent = '🔔 Activar Notificaciones en este Teléfono';
+      }
+    }
+  }
+
+  function showNewOrderBanner(newOrders, isTest = false) {
+    const banner = document.getElementById('admin-new-order-banner');
+    const titleEl = document.getElementById('new-order-banner-title');
+    const metaEl = document.getElementById('new-order-banner-meta');
+    if (!banner || !Array.isArray(newOrders) || newOrders.length === 0) return;
+
+    const latest = newOrders[0];
+    const storeRate = getActiveStoreRate();
+    const totalUsd = Number(latest.totalUSD || 0);
+    const totalBs = Number(latest.totalBs) > 0 ? Number(latest.totalBs) : (totalUsd * storeRate);
+    const clientName = cleanSheetText(latest.cliente || latest.clientName || 'Cliente') || 'Cliente';
+
+    if (titleEl) {
+      if (isTest) {
+        titleEl.textContent = '🧪 Alerta de prueba — ¡Nuevo pedido recibido!';
+      } else if (newOrders.length === 1) {
+        titleEl.textContent = '🛍️ ¡Nuevo pedido recibido!';
+      } else {
+        titleEl.textContent = `🛍️ ¡${newOrders.length} nuevos pedidos recibidos!`;
+      }
+    }
+    if (metaEl) {
+      const extraCount = newOrders.length > 1 ? ` (+${newOrders.length - 1} más)` : '';
+      metaEl.textContent = `#${latest.id} · ${clientName} · ${formatBsVE(totalBs)} (Ref. $${totalUsd.toFixed(2)})${extraCount}`;
+    }
+    banner.style.display = 'block';
+  }
+
+  function sendNativeNewOrderNotification(newOrders, isTest = false) {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    if (!Array.isArray(newOrders) || newOrders.length === 0) return;
+    const latest = newOrders[0];
+    const storeRate = getActiveStoreRate();
+    const totalUsd = Number(latest.totalUSD || 0);
+    const totalBs = Number(latest.totalBs) > 0 ? Number(latest.totalBs) : (totalUsd * storeRate);
+    const clientName = cleanSheetText(latest.cliente || latest.clientName || 'Cliente') || 'Cliente';
+
+    const title = isTest
+      ? '🧪 Prueba Tiendas Yolo® — Nuevo Pedido'
+      : (newOrders.length > 1
+        ? `🛍️ ¡${newOrders.length} nuevos pedidos en Tiendas Yolo®!`
+        : '🛍️ ¡Nuevo pedido en Tiendas Yolo®!');
+    const body = `#${latest.id} · ${clientName} · ${formatBsVE(totalBs)} (Ref. $${totalUsd.toFixed(2)})`;
+    const notifOpts = {
+      body,
+      icon: './icon-192.png',
+      badge: './favicon.png',
+      tag: isTest ? 'ty-new-order-test' : ('ty-new-order-' + latest.id),
+      renotify: true,
+      vibrate: [180, 80, 220],
+      data: { url: './index.html#pedidos', orderId: latest.id }
+    };
+
+    try {
+      if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
+        navigator.serviceWorker.ready.then(reg => {
+          if (reg && typeof reg.showNotification === 'function') {
+            return reg.showNotification(title, notifOpts);
+          }
+          new Notification(title, notifOpts);
+        }).catch(() => {
+          try { new Notification(title, notifOpts); } catch (e) {}
+        });
+      } else {
+        new Notification(title, notifOpts);
+      }
+    } catch (e) {}
+  }
+
+  function triggerNewOrderAlert(newOrders, opts = {}) {
+    if (!Array.isArray(newOrders) || newOrders.length === 0) return;
+    const isTest = Boolean(opts.isTest);
+    showNewOrderBanner(newOrders, isTest);
+    playNewOrderChime();
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([180, 80, 220]);
+      }
+    } catch (e) {}
+    sendNativeNewOrderNotification(newOrders, isTest);
+    updateAdminAppBadge();
+  }
+
+  function processOrdersForAlerts(orders, allowAlert = true) {
+    const list = Array.isArray(orders) ? orders : [];
+    const seen = getSeenOrdersState();
+
+    // Primera carga tras actualizar a v38.2: sembrar silenciosamente históricos sin falsas alarmas
+    if (!seen.initialized) {
+      list.forEach(o => { if (o && o.id) seen.ids.add(String(o.id)); });
+      saveSeenOrdersSet(seen.ids);
+      updateAdminAppBadge();
+      return [];
+    }
+
+    const newlyArrived = [];
+    list.forEach(o => {
+      if (!o || !o.id) return;
+      const oid = String(o.id);
+      if (!seen.ids.has(oid)) {
+        seen.ids.add(oid);
+        // Priorizar pedidos web / pendientes de verificación (nunca ventas directas ya cerradas)
+        if (o.origen !== 'directa' || isOrderPending(o)) {
+          newlyArrived.push(o);
+        }
+      }
+    });
+
+    if (newlyArrived.length > 0) {
+      saveSeenOrdersSet(seen.ids);
+      if (allowAlert) {
+        triggerNewOrderAlert(newlyArrived, { isTest: false });
+      }
+    }
+    updateAdminAppBadge();
+    return newlyArrived;
+  }
+
+  function navigateToPendingOrdersFromAlert() {
+    const banner = document.getElementById('admin-new-order-banner');
+    if (banner) banner.style.display = 'none';
+    const ordersTab = document.querySelector('[data-tab="admin-orders"]');
+    if (ordersTab) ordersTab.click();
+    setTimeout(() => {
+      const pendPill = document.querySelector('[data-order-filter="Pendiente"]');
+      if (pendPill) pendPill.click();
+      else renderAdminOrders('Pendiente');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }, 60);
+  }
+
+  function startAdminOrderPolling() {
+    const triggerSilentOrderCheck = (forceNow = false) => {
+      if (!hasValidAdminSession()) return;
+      if (document.visibilityState !== 'visible') return;
+      if (state.isSyncing) return;
+      const now = Date.now();
+      if (!forceNow && (now - lastOrderPollAt < 10000)) return;
+      lastOrderPollAt = now;
+      syncCatalogFromCloudAdmin(true, { fromPoll: true }).catch(() => {});
+    };
+
+    if (orderPollIntervalId) clearInterval(orderPollIntervalId);
+    orderPollIntervalId = setInterval(() => {
+      triggerSilentOrderCheck(false);
+    }, 30000);
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        triggerSilentOrderCheck(false);
+      }
+    });
+    window.addEventListener('focus', () => {
+      triggerSilentOrderCheck(false);
+    });
+
+    // Desbloquear Web Audio en la primera interacción del usuario
+    const unlockOnce = () => {
+      unlockAdminAudioContext();
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
+    window.addEventListener('pointerdown', unlockOnce, { passive: true });
+    window.addEventListener('keydown', unlockOnce, { passive: true });
+
+    // Escuchar clics desde notificaciones del Service Worker
+    if ('serviceWorker' in navigator && navigator.serviceWorker.addEventListener) {
+      navigator.serviceWorker.addEventListener('message', (evt) => {
+        if (evt && evt.data && evt.data.type === 'OPEN_PENDING_ORDERS') {
+          navigateToPendingOrdersFromAlert();
+        }
+      });
+    }
+  }
+
+  async function syncCatalogFromCloudAdmin(silent = true, opts = {}) {
     if (!hasValidAdminSession()) {
       return false;
     }
+    lastOrderPollAt = Date.now();
     const res = await syncWithSheets('get_all_data');
     if (res && res.success && res.data && Number(res.data.storageVersion || 0) >= 2) {
       if (Array.isArray(res.data.inventario) && res.data.inventario.length > 0) {
@@ -1491,6 +1875,7 @@
         }
         if (cc.ABOUT_SPACE_PHOTO_URL !== undefined) state.config.aboutSpacePhotoUrl = String(cc.ABOUT_SPACE_PHOTO_URL || '').trim();
         if (cc.ABOUT_SPACE_PHOTO_CAPTION !== undefined) state.config.aboutSpacePhotoCaption = String(cc.ABOUT_SPACE_PHOTO_CAPTION || '').trim();
+        if (cc.ORDER_ALERT_EMAILS !== undefined) state.config.orderAlertEmails = String(cc.ORDER_ALERT_EMAILS || '').trim();
         if (Number(cc.rateBCVEuro) > 0 && !state.config.rateBCVEuro) state.config.rateBCVEuro = Number(cc.rateBCVEuro);
         if (Number(cc.rateBinance) > 0 && !state.config.rateBinance) state.config.rateBinance = Number(cc.rateBinance);
         if (cc.whatsappNumber) state.config.whatsappNumber = String(cc.whatsappNumber);
@@ -1524,7 +1909,8 @@
       reconcileDeliveredOrdersFinances(false);
       saveState();
       renderAllAdminModules();
-      if (!silent) showToast('☁️ Inventario, ventas, caja y clientas sincronizados desde la nube.', 'success');
+      processOrdersForAlerts(state.orders, true);
+      if (!silent) showToast('☁️ Inventario, ventas, caja y clientes sincronizados desde la nube.', 'success');
       return true;
     }
     return false;
@@ -2470,6 +2856,7 @@
 
     const pendingHeaderBadge = document.getElementById('admin-orders-pending-count');
     if (pendingHeaderBadge) pendingHeaderBadge.textContent = counts.pending + counts.confirmed;
+    updateAdminAppBadge();
 
     let filtered = state.orders;
     if (filterStatus !== 'all') {
@@ -2505,7 +2892,7 @@
       const payMethod = normalizePaymentAccount(order.metodoPago || order.paymentMethod || 'Pago Móvil');
       const payRef = order.referenciaPago || order.paymentRef || '';
       const payBank = order.bancoOrigen || order.paymentBank || '';
-      const voucher = order.voucherImg || null;
+      const voucher = sanitizeVoucherUrlAdmin(order.comprobanteURL || order.voucherImg || '') || null;
       const distKm = Number(order.deliveryKm || order.deliveryDistanceKm || 0) || null;
       const navUrl = order.deliveryNavUrl || buildGoogleMapsDirUrl(order);
 
@@ -2696,13 +3083,51 @@
     container.querySelectorAll('[data-action="view-voucher"]').forEach(btn => {
       btn.addEventListener('click', () => {
         const order = state.orders.find(o => o.id === btn.dataset.orderId);
-        if (order && order.voucherImg) {
+        const safeVoucherUrl = order ? sanitizeVoucherUrlAdmin(order.comprobanteURL || order.voucherImg || '') : '';
+        if (order && safeVoucherUrl) {
           const viewer = document.getElementById('modal-voucher-viewer');
           const img = document.getElementById('voucher-viewer-img');
+          const fallbackBox = document.getElementById('voucher-viewer-fallback');
+          const driveBtn = document.getElementById('btn-voucher-open-drive');
           const title = document.getElementById('voucher-viewer-title');
           const ref = document.getElementById('voucher-viewer-ref');
           if (viewer && img) {
-            img.src = order.voucherImg;
+            const driveId = extractDriveFileIdAdmin(safeVoucherUrl);
+            if (fallbackBox) fallbackBox.style.display = 'none';
+            img.style.display = 'inline-block';
+            img.referrerPolicy = 'no-referrer';
+            img.dataset.fallbackStep = '0';
+            img.onerror = () => {
+              const step = Number(img.dataset.fallbackStep || '0');
+              if (driveId && step === 0) {
+                img.dataset.fallbackStep = '1';
+                img.src = `https://lh3.googleusercontent.com/d/${driveId}=w1200`;
+                return;
+              }
+              if (driveId && step === 1) {
+                img.dataset.fallbackStep = '2';
+                img.src = `https://drive.google.com/uc?export=view&id=${driveId}`;
+                return;
+              }
+              img.onerror = null;
+              img.style.display = 'none';
+              if (fallbackBox) fallbackBox.style.display = 'block';
+            };
+            img.src = safeVoucherUrl;
+
+            if (driveBtn) {
+              if (driveId) {
+                driveBtn.href = `https://drive.google.com/file/d/${driveId}/view`;
+                driveBtn.style.display = 'inline-flex';
+              } else if (/^https:\/\//i.test(safeVoucherUrl)) {
+                driveBtn.href = safeVoucherUrl;
+                driveBtn.style.display = 'inline-flex';
+              } else {
+                driveBtn.href = '#';
+                driveBtn.style.display = 'none';
+              }
+            }
+
             if (title) title.textContent = `📸 Comprobante • Pedido #${order.id} (${order.cliente || order.clientName || 'Cliente'})`;
             if (ref) ref.textContent = `Método: ${order.metodoPago || order.paymentMethod || 'Pago'} • Ref: ${order.referenciaPago || order.paymentRef || 'S/R'}`;
             viewer.style.display = 'flex';
@@ -2774,8 +3199,8 @@
       const totalBs = totalUSD * rate;
       const itemsCount = quote.items ? quote.items.length : 0;
       const quoteDate = quote.fecha || quote.date || (quote.createdAt ? new Date(quote.createdAt).toLocaleDateString('es-VE') : new Date().toLocaleDateString('es-VE'));
-      const quoteClient = quote.cliente || quote.clientName || 'Cliente / Manicurista';
-      const quotePhone = quote.telefono || quote.clientPhone || '-';
+      const quoteClient = cleanSheetText(quote.cliente || quote.clientName || 'Cliente') || 'Cliente';
+      const quotePhone = cleanSheetText(quote.telefono || quote.clientPhone || '') || '-';
 
       return `
         <tr>
@@ -3636,14 +4061,14 @@
     state.clients.forEach(c => {
       const phoneClean = (c.telefono || '').replace(/\D/g, '');
       const clientOrders = state.orders.filter(o => {
-        const oPhone = (o.clientPhone || '').replace(/\D/g, '');
+        const oPhone = (o.telefono || o.clientPhone || '').replace(/\D/g, '');
         return (phoneClean && oPhone && (phoneClean.includes(oPhone) || oPhone.includes(phoneClean))) ||
                (o.cliente && o.cliente.toLowerCase() === (c.nombre || '').toLowerCase());
       });
       c._orders = clientOrders;
       c._orderCount = clientOrders.length;
       c._hasActiveOrder = clientOrders.some(o => isOrderPending(o) || ['Confirmado', 'En Preparación', 'En Delivery'].includes(o.estado));
-      c._isVip = (c.nivelFidelidad && c.nivelFidelidad.includes('VIP')) || c._orderCount >= 10;
+      c._isVip = (c.nivelFidelidad && c.nivelFidelidad.toUpperCase().includes('VIP')) || c._orderCount >= 10;
     });
 
     // Update filter counts in DOM
@@ -3680,43 +4105,48 @@
     }
 
     if (filtered.length === 0) {
-      container.innerHTML = `<div style="grid-column: 1/-1; text-align:center; padding:30px; color:var(--text-muted);">No se encontraron clientas registradas bajo este filtro.</div>`;
+      container.innerHTML = `<div style="grid-column: 1/-1; text-align:center; padding:30px; color:var(--text-muted);">No se encontraron clientes registrados bajo este filtro.</div>`;
       return;
     }
 
-    container.innerHTML = filtered.map(c => `
+    container.innerHTML = filtered.map(c => {
+      const displayLevel = formatClientLevelLabel(c.nivelFidelidad || '⭐ Cliente Yolo');
+      const displayName = cleanSheetText(c.nombre || 'Cliente') || 'Cliente';
+      const displayPhone = cleanSheetText(c.telefono || '');
+      return `
       <div class="kpi-card" style="flex-direction:column; align-items:stretch; gap:10px;">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <h4 style="font-family:var(--font-serif); font-size:1.1rem; color:var(--ty-primary);">${c.nombre}</h4>
-          <span class="status-badge" style="background:#fdf2f6; color:#701a49; border:1px solid var(--border-rose);">${c.nivelFidelidad || 'Manicurista VIP'}</span>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <h4 style="font-family:var(--font-serif); font-size:1.1rem; color:var(--ty-primary);">${escapeHtmlAdmin(displayName)}</h4>
+          <span class="status-badge" style="background:#fdf2f6; color:#701a49; border:1px solid var(--border-rose);">${escapeHtmlAdmin(displayLevel)}</span>
         </div>
         <div style="font-size:0.84rem; color:var(--text-secondary);">
-          <div>📱 <strong>WhatsApp:</strong> ${(c.telefono && !isSheetFormulaError(c.telefono)) ? escapeHtmlAdmin(c.telefono) : '<span class="phone-fix-badge">⚠️ Teléfono por corregir</span>'}</div>
-          ${c.instagram ? `<div>📸 <strong>Instagram:</strong> ${escapeHtmlAdmin(c.instagram)}</div>` : ''}
-          ${c.salonNegocio ? `<div>🏪 <strong>Salón:</strong> ${escapeHtmlAdmin(c.salonNegocio)}</div>` : ''}
-          <div>📍 <strong>Zona:</strong> ${escapeHtmlAdmin(c.zonaMaracaibo || 'Maracaibo')}</div>
+          <div>📱 <strong>WhatsApp:</strong> ${(displayPhone && !isSheetFormulaError(displayPhone)) ? escapeHtmlAdmin(displayPhone) : '<span class="phone-fix-badge">⚠️ Teléfono por corregir</span>'}</div>
+          ${c.instagram ? `<div>📸 <strong>Instagram:</strong> ${escapeHtmlAdmin(cleanSheetText(c.instagram))}</div>` : ''}
+          ${c.salonNegocio ? `<div>🏢 <strong>Estudio / Empresa:</strong> ${escapeHtmlAdmin(cleanSheetText(c.salonNegocio))}</div>` : ''}
+          <div>📍 <strong>Zona:</strong> ${escapeHtmlAdmin(cleanSheetText(c.zonaMaracaibo || 'Maracaibo'))}</div>
         </div>
         <div style="background:var(--bg-subtle); padding:8px 12px; border-radius:var(--radius-sm); font-size:0.8rem; display:flex; justify-content:space-between; border:1px solid var(--border-light);">
           <span>Pedidos: <strong>${c.totalPedidos || 1}</strong></span>
           <span>Invertido: <strong>$${(c.totalCompradoUSD || 0).toFixed(2)}</strong></span>
         </div>
         <div style="display:flex; gap:8px;">
-          <button class="btn-primary" style="flex:1; justify-content:center; padding:9px 12px; font-size:0.84rem; font-weight:700; background:linear-gradient(135deg, #10b981, #059669); border:none; color:#fff;" data-action="chat-client" data-phone="${c.telefono}" data-name="${c.nombre || 'Manicurista'}">
+          <button class="btn-primary" style="flex:1; justify-content:center; padding:9px 12px; font-size:0.84rem; font-weight:700; background:linear-gradient(135deg, #10b981, #059669); border:none; color:#fff;" data-action="chat-client" data-phone="${escapeHtmlAdmin(displayPhone)}" data-name="${escapeHtmlAdmin(displayName)}">
             📲 Coordinar Pedido / WhatsApp
           </button>
-          <button class="btn-action-icon" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; border-radius:var(--radius-sm); padding:6px 12px; cursor:pointer;" data-action="delete-client" data-id="${c.id || c.telefono}" title="Eliminar clienta del CRM">
+          <button class="btn-action-icon" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; border-radius:var(--radius-sm); padding:6px 12px; cursor:pointer;" data-action="delete-client" data-id="${escapeHtmlAdmin(c.id || displayPhone)}" title="Eliminar cliente del CRM">
             🗑️
           </button>
         </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
 
     container.querySelectorAll('[data-action="chat-client"]').forEach(btn => {
       btn.addEventListener('click', () => {
-        let phone = btn.dataset.phone.replace(/\D/g, '');
+        let phone = (btn.dataset.phone || '').replace(/\D/g, '');
         if (!phone.startsWith('58')) phone = '58' + phone.replace(/^0+/, '');
-        const clientName = btn.dataset.name || 'Manicurista';
-        const msg = `✨ ¡Hola ${clientName}! Te saludamos cordialmente de Tiendas Yolo (Maracaibo). Nos comunicamos para coordinar los detalles de tus pedidos y despachos de insumos para uñas. ¿En qué podemos apoyarte hoy?`;
+        const clientName = btn.dataset.name || 'Cliente';
+        const msg = `✨ ¡Hola ${clientName}! Te saludamos cordialmente de Tiendas Yolo® (Maracaibo). Nos comunicamos para coordinar los detalles de tus pedidos y despachos. ¿En qué podemos apoyarte hoy?`;
         window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank');
       });
     });
@@ -3724,10 +4154,10 @@
     container.querySelectorAll('[data-action="delete-client"]').forEach(btn => {
       btn.addEventListener('click', () => {
         const targetId = btn.dataset.id;
-        if (confirm('¿Deseas eliminar a esta clienta del CRM permanentemente?')) {
+        if (confirm('¿Deseas eliminar a este cliente del CRM permanentemente?')) {
           state.clients = state.clients.filter(c => (c.id || c.telefono) !== targetId);
           saveState();
-          showToast('Clienta eliminada con éxito del CRM', 'info');
+          showToast('Cliente eliminado con éxito del CRM', 'info');
           renderClientsGrid();
         }
       });
@@ -5023,9 +5453,9 @@
         id: generateUniqueRecordId('CLI', state.clients, 3),
         nombre: clientName,
         telefono: clientPhone,
-        salonNegocio: clientSalon || 'Clienta Directa',
+        salonNegocio: clientSalon || 'Cliente Directo',
         zonaMaracaibo: isDelivery ? deliveryAddress : 'Maracaibo',
-        nivelFidelidad: 'Manicurista',
+        nivelFidelidad: '⭐ Cliente Yolo',
         totalPedidos: 1,
         totalCompradoUSD: totalUSD,
         instagram: ''
@@ -5100,6 +5530,7 @@
     } else {
       state.orders.unshift(updatedRecord);
     }
+    markOrderAsSeenAdmin(saleId);
 
     // 4. Sincronizar Ingreso exacto (Productos - Desc + Delivery) en Caja / Finanzas / Reporte Z
     syncOrderFinanceEntry(updatedRecord, true);
@@ -5698,9 +6129,9 @@
         id: generateUniqueRecordId('CLI', state.clients, 3),
         nombre: qName,
         telefono: qPhone,
-        salonNegocio: qSalon || 'Estudio de Uñas',
+        salonNegocio: qSalon || 'Particular',
         zonaMaracaibo: qZone || 'Maracaibo',
-        nivelFidelidad: '🌟 Manicurista VIP Yolo',
+        nivelFidelidad: '🌟 Cliente VIP Yolo',
         totalPedidos: 1,
         totalCompradoUSD: amountUSD,
         instagram: ""
@@ -5757,18 +6188,18 @@
   }
 
   // ============================================================================
-  // REGISTRAR NUEVA CLIENTA EN CRM
+  // REGISTRAR NUEVO CLIENTE EN CRM
   // ============================================================================
   function handleSaveClient(e) {
     e.preventDefault();
     const name = document.getElementById('crm-name').value.trim();
     const phone = document.getElementById('crm-phone').value.trim();
-    const salon = document.getElementById('crm-salon').value.trim() || 'Estudio de Uñas';
+    const salon = document.getElementById('crm-salon').value.trim() || 'Particular';
     const zone = document.getElementById('crm-zone').value.trim() || 'Maracaibo';
-    const tier = document.getElementById('crm-tier').value;
+    const tier = formatClientLevelLabel(document.getElementById('crm-tier').value);
 
     if (!name || !phone) {
-      showToast("Ingresa nombre y teléfono de la manicurista.", "error");
+      showToast("Ingresa nombre y teléfono del cliente.", "error");
       return;
     }
 
@@ -5788,8 +6219,12 @@
     saveState();
     renderClientsGrid();
 
+    if (state.config.sheetsApiUrl) {
+      syncWithSheets('save_client', newClient, true);
+    }
+
     document.getElementById('modal-client-entry').style.display = 'none';
-    showToast("¡Manicurista agregada al Club VIP!", "success");
+    showToast("¡Cliente agregado al Club VIP!", "success");
   }
 
   function loadSettingsInputs() {
@@ -5845,7 +6280,7 @@
     const heroBgOpacityInput = document.getElementById('cfg-hero-bg-opacity');
     if (heroBgOpacityInput) heroBgOpacityInput.value = state.config.heroBgOpacity !== undefined ? state.config.heroBgOpacity : 35;
 
-    // Reglas del Club Manicurista VIP (Dueños)
+    // Reglas del Club de Clientes VIP (Dueños)
     if (document.getElementById('cfg-vip-active')) {
       document.getElementById('cfg-vip-active').value = (state.config.vipClubActive !== false) ? 'true' : 'false';
     }
@@ -5855,6 +6290,13 @@
     if (document.getElementById('cfg-vip-discount-percent')) {
       document.getElementById('cfg-vip-discount-percent').value = state.config.vipDiscountPercent || 10;
     }
+
+    // Alertas de Nuevos Pedidos (correos opcionales y estado local)
+    const alertEmailsInp = document.getElementById('cfg-order-alert-emails');
+    if (alertEmailsInp) {
+      alertEmailsInp.value = state.config.orderAlertEmails || '';
+    }
+    updateAlertControlsUI();
 
     // Cuentas de Pago
     try {
@@ -5883,7 +6325,7 @@
     // Banners & Textos
     try {
       const bSettings = JSON.parse(localStorage.getItem('ty_banner_settings') || '{}');
-      if (document.getElementById('cfg-banner-title')) document.getElementById('cfg-banner-title').value = bSettings.heroTitle || 'Insumos Profesionales para Manicuristas de Alto Nivel';
+      if (document.getElementById('cfg-banner-title')) document.getElementById('cfg-banner-title').value = bSettings.heroTitle || 'Insumos para uñas, belleza y cuidado personal';
       if (document.getElementById('cfg-banner-desc')) document.getElementById('cfg-banner-desc').value = bSettings.heroDesc || 'Todo para tu mesa de trabajo: Esmaltes M&Y, Base Rubber, Geles Constructores, Spider Gel, Pinceles Liner y Kits para Principiantes con entrega inmediata en Maracaibo y envíos a toda Venezuela.';
       if (document.getElementById('cfg-banner-quote')) document.getElementById('cfg-banner-quote').value = bSettings.heroQuote || 'Tiendas Yolo® — Maracaibo';
       if (document.getElementById('cfg-top-announcement')) document.getElementById('cfg-top-announcement').value = bSettings.topAnnouncement || '📍 Delivery en Maracaibo con cobro según destino';
@@ -7009,7 +7451,7 @@
         ctx.fillText('Tiendas Yolo®', cx, 224);
         ctx.fillStyle = 'rgba(255,255,255,0.92)';
         ctx.font = '600 24px sans-serif';
-        ctx.fillText('Insumos profesionales para uñas, cejas y pestañas', cx, 258);
+        ctx.fillText('Insumos para uñas, belleza y cuidado personal', cx, 258);
 
         // Título central
         ctx.fillStyle = '#5c173d';
@@ -7113,7 +7555,7 @@
     if (btnShareNative) {
       btnShareNative.addEventListener('click', async () => {
         const publicUrl = getCleanPublicStoreUrl();
-        const inviteText = '✨🌸 ¡Conoce el catálogo oficial de Tiendas Yolo®! Insumos para uñas, cejas, pestañas y belleza con precios actualizados al día:';
+        const inviteText = '✨🌸 ¡Conoce el catálogo oficial de Tiendas Yolo®! Insumos para uñas, belleza y cuidado personal con precios actualizados al día:';
         if (navigator.share) {
           try {
             await navigator.share({
@@ -7652,7 +8094,7 @@
       });
     }
 
-    // Guardar Reglas del Club Manicurista VIP (Dueños)
+    // Guardar Reglas del Club de Clientes VIP (Dueños)
     const btnSaveVip = document.getElementById('btn-save-vip-config');
     if (btnSaveVip) {
       btnSaveVip.addEventListener('click', () => {
@@ -7664,7 +8106,128 @@
         state.config.vipMinOrders = vipMinOrders;
         state.config.vipDiscountPercent = vipDiscountPercent;
         saveState();
-        showToast("👑 Reglas del Club Manicurista VIP guardadas con éxito.", "success");
+        showToast("👑 Reglas del Club de Clientes VIP guardadas con éxito.", "success");
+      });
+    }
+
+    // Controles de Alertas en Tiempo Real de Nuevos Pedidos (v38.2)
+    const btnTopbarAlerts = document.getElementById('btn-topbar-order-alerts');
+    if (btnTopbarAlerts) {
+      btnTopbarAlerts.addEventListener('click', () => {
+        unlockAdminAudioContext();
+        const cfgTab = document.querySelector('[data-tab="admin-settings"]');
+        if (cfgTab) cfgTab.click();
+        setTimeout(() => {
+          const card = document.getElementById('card-order-alerts-settings');
+          if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 80);
+      });
+    }
+
+    const btnBannerView = document.getElementById('btn-banner-view-new-order');
+    if (btnBannerView) {
+      btnBannerView.addEventListener('click', navigateToPendingOrdersFromAlert);
+    }
+
+    const btnBannerDismiss = document.getElementById('btn-banner-dismiss-new-order');
+    if (btnBannerDismiss) {
+      btnBannerDismiss.addEventListener('click', () => {
+        const banner = document.getElementById('admin-new-order-banner');
+        if (banner) banner.style.display = 'none';
+      });
+    }
+
+    const btnEnableNotif = document.getElementById('btn-enable-order-notifications');
+    if (btnEnableNotif) {
+      btnEnableNotif.addEventListener('click', async () => {
+        unlockAdminAudioContext();
+        if (typeof Notification === 'undefined') {
+          showToast('ℹ️ Este navegador no soporta notificaciones nativas; seguirás recibiendo el banner visual y el sonido.', 'info');
+          updateAlertControlsUI();
+          return;
+        }
+        try {
+          const perm = await Notification.requestPermission();
+          updateAlertControlsUI();
+          if (perm === 'granted') {
+            showToast('🔔 ¡Notificaciones activadas en este dispositivo!', 'success');
+            playNewOrderChime();
+          } else if (perm === 'denied') {
+            showToast('🚫 Permiso bloqueado. Habilita las notificaciones en la configuración de Chrome/Safari para este sitio.', 'error');
+          } else {
+            showToast('ℹ️ Permiso pendiente. Puedes volver a intentarlo cuando desees.', 'info');
+          }
+        } catch (err) {
+          showToast('⚠️ No se pudo solicitar permiso de notificaciones en este dispositivo.', 'error');
+        }
+      });
+    }
+
+    const soundToggleEl = document.getElementById('cfg-alert-sound-toggle');
+    if (soundToggleEl) {
+      soundToggleEl.addEventListener('change', () => {
+        unlockAdminAudioContext();
+        setAlertSoundEnabled(soundToggleEl.checked);
+        if (soundToggleEl.checked) {
+          playNewOrderChime();
+          showToast('🔊 Sonido de alerta de nuevos pedidos activado.', 'success');
+        } else {
+          showToast('🔕 Sonido de alerta silenciado (el banner visual seguirá activo).', 'info');
+        }
+      });
+    }
+
+    const btnTestAlert = document.getElementById('btn-test-order-alert');
+    if (btnTestAlert) {
+      btnTestAlert.addEventListener('click', () => {
+        unlockAdminAudioContext();
+        const storeRate = getActiveStoreRate();
+        triggerNewOrderAlert([{
+          id: 'TEST-' + String(Date.now()).slice(-4),
+          cliente: 'Cliente de Prueba',
+          totalUSD: 15.00,
+          totalBs: 15.00 * storeRate,
+          estado: 'Pendiente de verificación',
+          origen: 'web'
+        }], { isTest: true });
+        showToast('🧪 Alerta de prueba ejecutada (banner, sonido, vibración y notificación).', 'success');
+      });
+    }
+
+    const btnSaveAlertEmails = document.getElementById('btn-save-alert-emails');
+    if (btnSaveAlertEmails) {
+      btnSaveAlertEmails.addEventListener('click', async () => {
+        const inp = document.getElementById('cfg-order-alert-emails');
+        const raw = inp ? inp.value.trim() : '';
+        const emailRe = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]{2,}$/;
+        const cleaned = raw
+          ? raw.split(/[,;\s]+/).map(s => s.trim().toLowerCase()).filter((s, idx, arr) => s && emailRe.test(s) && arr.indexOf(s) === idx).slice(0, 5)
+          : [];
+        if (raw && cleaned.length === 0) {
+          showToast('⚠️ Ingresa al menos un correo electrónico válido (ej: nombre@gmail.com).', 'error');
+          return;
+        }
+        const finalStr = cleaned.join(', ');
+        if (inp) inp.value = finalStr;
+        state.config.orderAlertEmails = finalStr;
+        saveState();
+
+        const prevTxt = btnSaveAlertEmails.textContent;
+        btnSaveAlertEmails.disabled = true;
+        btnSaveAlertEmails.textContent = '⏳ Guardando...';
+        try {
+          const res = await syncWithSheets('update_config', { key: 'ORDER_ALERT_EMAILS', value: finalStr }, true);
+          if (res && res.success) {
+            showToast(finalStr
+              ? `📧 Correos de aviso guardados en la nube (${cleaned.length}).`
+              : '📧 Aviso por correo desactivado en la nube.', 'success');
+          } else {
+            showToast('⚠️ Guardado localmente; no se pudo sincronizar con la nube ahora.', 'info');
+          }
+        } finally {
+          btnSaveAlertEmails.disabled = false;
+          btnSaveAlertEmails.textContent = prevTxt;
+        }
       });
     }
 
@@ -7935,7 +8498,7 @@
     }
 
     // =========================================================================
-    // FILTROS CRM DE MANICURISTAS
+    // FILTROS CRM DE CLIENTES
     // =========================================================================
     document.querySelectorAll('[data-crm-filter]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -8245,6 +8808,8 @@
     try { initAdminProfileSwitcher(); } catch (e) { console.error('[Admin] Error en initAdminProfileSwitcher:', e); }
     try { fetchLiveBcvRateAdmin(false); } catch (e) { console.error('[Admin] Error en fetchLiveBcvRateAdmin:', e); }
     try { renderAllAdminModules(); } catch (e) { console.error('[Admin] Error en renderAllAdminModules:', e); }
+    try { updateAlertControlsUI(); } catch (e) { console.error('[Admin] Error en updateAlertControlsUI:', e); }
+    try { startAdminOrderPolling(); } catch (e) { console.error('[Admin] Error en startAdminOrderPolling:', e); }
     try { if (hasValidAdminSession()) syncCatalogFromCloudAdmin(true); } catch (e) { console.error('[Admin] Error en syncCatalogFromCloudAdmin:', e); }
 
     // Actualización de tasa BCV periódica cada 30 min
