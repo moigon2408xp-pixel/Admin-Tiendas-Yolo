@@ -12,16 +12,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Administrador">
-  <link rel="icon" type="image/png" href="favicon.png?v=38.3">
-  <link rel="apple-touch-icon" href="icon-192.png?v=38.3">
-  <link rel="manifest" href="manifest-admin.webmanifest?v=38.3">
+  <link rel="icon" type="image/png" href="favicon.png?v=38.5">
+  <link rel="apple-touch-icon" href="icon-192.png?v=38.5">
+  <link rel="manifest" href="manifest-admin.webmanifest?v=38.5">
 
   <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=20261226_v38_3">
+  <link rel="stylesheet" href="styles.css?v=20261227_v38_5">
   <style>
     /* Estilos Luxury Backoffice Tiendas Yolo */
     :root {
@@ -495,7 +495,7 @@
     <div class="pin-box login-card-editorial">
       <!-- Barra superior de utilidad: versión + tema claro/oscuro -->
       <div class="login-top-utility">
-        <span class="login-ver-pill" id="login-version-badge">v38.3</span>
+        <span class="login-ver-pill" id="login-version-badge">v38.5</span>
         <button type="button" class="login-theme-btn" id="btn-login-toggle-theme" title="Cambiar entre Modo Claro y Modo Oscuro">
           <span id="login-theme-icon">🌙</span>
           <span id="login-theme-label">Oscuro</span>
@@ -586,7 +586,7 @@
       <!-- Pie del Login: Versión, Actualizar/Refrescar y Tienda -->
       <div class="login-card-footer">
         <div class="login-footer-row">
-          <span class="login-footer-ver" id="login-footer-version">Versión v38.3 Oficial</span>
+          <span class="login-footer-ver" id="login-footer-version">Versión v38.5 Oficial</span>
           <button type="button" class="login-refresh-btn" id="btn-login-force-refresh" title="Limpia la caché del navegador y recarga la última versión sin borrar tus datos">
             🔄 Actualizar / Refrescar App
           </button>
@@ -1374,10 +1374,10 @@
       <div class="crm-banner-info">
         <div>
           <h4 style="font-family:var(--font-serif); font-size:1.15rem; color:var(--ty-primary); margin-bottom:4px;">
-            💎 Club de Clientes VIP
+            👥 Directorio de Clientes (CRM)
           </h4>
           <p style="font-size:0.86rem; color:var(--text-secondary); max-width:680px;">
-            Este CRM registra automáticamente a los clientes que abren cuenta en la tienda web. Puedes consultar su historial de compras, asignarles niveles de descuento preferencial (5%, 10%, 15%) y contactarlos directo a su WhatsApp con un solo clic.
+            Este CRM registra automáticamente a los clientes que abren cuenta en la tienda web. Puedes consultar su historial de compras y contactarlos directo a su WhatsApp con un solo clic.
           </p>
         </div>
         <button class="btn-primary" id="btn-new-client-crm">+ Registrar Cliente</button>
@@ -1387,7 +1387,6 @@
         <div class="filters-row" id="crm-filters-container">
           <button class="filter-pill active" data-crm-filter="all">🌸 Todos (<span id="crm-count-all">0</span>)</button>
           <button class="filter-pill" data-crm-filter="active">⚡ Con Pedido Activo (<span id="crm-count-active">0</span>)</button>
-          <button class="filter-pill" data-crm-filter="vip">💎 Clientes VIP (<span id="crm-count-vip">0</span>)</button>
           <button class="filter-pill" data-crm-filter="history">📜 Con Historial (<span id="crm-count-history">0</span>)</button>
         </div>
         <div class="search-micro-box wide-search">
@@ -1453,9 +1452,9 @@
 
           <div class="admin-guide-card">
             <div class="guide-step-badge">6</div>
-            <h4 class="guide-card-title">💎 Fidelización de Clientes</h4>
+            <h4 class="guide-card-title">👥 Directorio de Clientes (CRM)</h4>
             <p class="guide-card-text">
-              En <strong>Clientes (CRM)</strong> mantén el contacto con tus clientes frecuentes, estudios y academias de Maracaibo. Cuando acumulan más de 5 pedidos, puedes otorgarles categoría VIP para que disfruten de precios especiales.
+              En <strong>Clientes (CRM)</strong> mantén el contacto con tus clientes, estudios y academias de Maracaibo. Consulta su historial de compras y contáctalos directo a su WhatsApp en un clic.
             </p>
           </div>
 
@@ -1781,39 +1780,6 @@
           </div>
         </div>
 
-        <!-- REGLAS DEL CLUB DE CLIENTES VIP (CONFIGURACIÓN PROPIETARIOS) -->
-        <div class="settings-card" style="border: 2px solid var(--border-rose); background: linear-gradient(to bottom right, var(--bg-surface), var(--bg-subtle));">
-          <div class="card-icon-title">
-            <span class="card-icon">👑</span>
-            <div>
-              <h4 class="card-heading" style="color:var(--ty-primary);">Reglas del Club de Clientes VIP</h4>
-              <p class="card-subheading">Control exclusivo para los dueños: define los requisitos de lealtad y el porcentaje de descuento automático.</p>
-            </div>
-          </div>
-
-          <div class="form-grid-3">
-            <div class="form-group">
-              <label for="cfg-vip-active" class="form-label">Estado del Club VIP:</label>
-              <select id="cfg-vip-active" class="form-select">
-                <option value="true" selected>✅ Activo (Aplicar beneficios)</option>
-                <option value="false">⏸️ Pausado</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="cfg-vip-min-orders" class="form-label">Pedidos Mínimos para ser VIP:</label>
-              <input type="number" id="cfg-vip-min-orders" class="form-input" value="5" min="1" step="1">
-              <small style="color:var(--text-muted); font-size:0.75rem;">Clientes con esta cantidad de pedidos acceden al estatus VIP.</small>
-            </div>
-            <div class="form-group">
-              <label for="cfg-vip-discount-percent" class="form-label">% Descuento VIP en Compras:</label>
-              <input type="number" id="cfg-vip-discount-percent" class="form-input" value="10" min="1" max="50" step="1">
-              <small style="color:var(--text-muted); font-size:0.75rem;">Porcentaje de descuento automático aplicado en su carrito.</small>
-            </div>
-          </div>
-
-          <button class="btn-primary" id="btn-save-vip-config" style="background:var(--ty-primary);">👑 Guardar Reglas VIP</button>
-        </div>
-
         <!-- CONFIGURACIÓN DE CUENTAS & MÉTODOS DE PAGO -->
         <div class="settings-card">
           <div class="card-icon-title">
@@ -1829,7 +1795,7 @@
             <div class="form-grid-3">
               <div class="form-group">
                 <label for="cfg-pm-bank" class="form-label">Banco Oficial:</label>
-                <select id="cfg-pm-bank" class="form-select">
+                <select id="cfg-pm-bank" class="form-select" autocomplete="off">
                   <option value="Banesco (0134)" selected>0134 - Banesco Banco Universal</option>
                   <option value="Banco de Venezuela (0102)">0102 - Banco de Venezuela (BDV)</option>
                   <option value="Banco Mercantil (0105)">0105 - Banco Mercantil</option>
@@ -1857,11 +1823,11 @@
               </div>
               <div class="form-group">
                 <label for="cfg-pm-id" class="form-label">Cédula / RIF:</label>
-                <input type="text" id="cfg-pm-id" class="form-input" value="V-28123456" placeholder="V-12345678">
+                <input type="text" id="cfg-pm-id" name="ty_cfg_pm_id" class="form-input" value="" placeholder="Ej: J-503390468 o V-12345678" autocomplete="off" spellcheck="false">
               </div>
               <div class="form-group">
                 <label for="cfg-pm-phone" class="form-label">Teléfono Pago Móvil:</label>
-                <input type="text" id="cfg-pm-phone" class="form-input" value="0414-6553430" placeholder="0414-6553430">
+                <input type="text" id="cfg-pm-phone" name="ty_cfg_pm_phone" class="form-input" value="" placeholder="Ej: 0414-6553430" autocomplete="off" inputmode="tel">
               </div>
             </div>
           </div>
@@ -1871,25 +1837,25 @@
             <div class="form-grid-2">
               <div class="form-group">
                 <label for="cfg-binance-id" class="form-label">Binance Pay ID (Numérico):</label>
-                <input type="text" id="cfg-binance-id" class="form-input" value="829140291" placeholder="Ej: 829140291">
+                <input type="text" id="cfg-binance-id" name="ty_cfg_binance_id" class="form-input" value="" placeholder="Ej: 829140291 (dejar vacío para ocultar)" autocomplete="off" inputmode="numeric" spellcheck="false">
               </div>
               <div class="form-group">
                 <label for="cfg-binance-email" class="form-label">Correo Vinculado Binance:</label>
-                <input type="email" id="cfg-binance-email" class="form-input" value="pagos@tiendasyolo.com" placeholder="correo@ejemplo.com">
+                <input type="text" id="cfg-binance-email" name="ty_cfg_binance_email" class="form-input" value="" placeholder="Ej: pagos@tiendasyolo.com" autocomplete="off" inputmode="email" autocapitalize="off" spellcheck="false">
               </div>
             </div>
           </div>
 
           <div style="background:var(--bg-subtle); padding:16px; border-radius:var(--radius-md); border:1px solid var(--border-rose); margin-bottom:16px;">
-            <h5 style="font-size:0.9rem; font-weight:700; color:var(--ty-primary-dark); margin-bottom:10px;">💵 Zelle & Efectivo Dólares</h5>
+            <h5 style="font-size:0.9rem; font-weight:700; color:var(--ty-primary-dark); margin-bottom:10px;">💵 Zelle &amp; Efectivo Dólares</h5>
             <div class="form-grid-2">
               <div class="form-group">
                 <label for="cfg-zelle-email" class="form-label">Correo Zelle / Titular:</label>
-                <input type="text" id="cfg-zelle-email" class="form-input" value="tiendasyolove@gmail.com (Tiendas Yolo C.A.)" placeholder="zelle@correo.com">
+                <input type="text" id="cfg-zelle-email" name="ty_cfg_zelle_email" class="form-input" value="" placeholder="Ej: zelle@correo.com (Titular)" autocomplete="off" autocapitalize="off" spellcheck="false">
               </div>
               <div class="form-group">
                 <label for="cfg-cash-notes" class="form-label">Políticas de Efectivo:</label>
-                <input type="text" id="cfg-cash-notes" class="form-input" value="Solo billetes en buen estado sin roturas ni manchas." placeholder="Notas de efectivo">
+                <input type="text" id="cfg-cash-notes" name="ty_cfg_cash_notes" class="form-input" value="" placeholder="Ej: Solo billetes en buen estado sin roturas ni manchas." autocomplete="off">
               </div>
             </div>
           </div>
@@ -1911,7 +1877,7 @@
               🔄 Forzar Limpieza de Caché y Actualización Inmediata
             </button>
             <span id="lbl-system-version-active" style="font-size:0.8rem; font-weight:700; color:var(--ty-primary-dark); align-self:center;">
-              Versión: v38.3 Oficial
+              Versión: v38.5 Oficial
             </span>
           </div>
         </div>
@@ -2370,8 +2336,8 @@
       <div class="report-z-sheet" id="printable-report-z">
         <h3>TIENDAS YOLO®</h3>
         <p class="center-text">Insumos para uñas, belleza y cuidado personal</p>
-        <p class="center-text">CIERRE DE CAJA DIARIO — REPORTE Z</p>
-        <p class="center-text">Maracaibo, Zulia</p>
+        <p class="center-text">RIF: J-503390468 • Maracaibo, Zulia</p>
+        <p class="center-text"><strong>CIERRE DE CAJA DIARIO — REPORTE Z</strong></p>
         <div class="divider-line"></div>
         
         <div class="row-item">
@@ -2502,7 +2468,7 @@
               <option value="">-- Venta General / Mostrador (Sin adjudicar) --</option>
             </select>
             <p style="font-size:0.72rem; color:var(--text-muted); margin-top:4px; margin-bottom:0;">
-              Al vincular la venta a un cliente, se suma a su historial de compras y puntos VIP en el sistema y en Google Sheets.
+              Al vincular la venta a un cliente, se suma a su historial de compras en el sistema y en Google Sheets.
             </p>
 
             <!-- SUB-FORMULARIO RÁPIDO PARA CREAR CLIENTA EN EL MOMENTO -->
@@ -2740,19 +2706,10 @@
               <input type="text" id="crm-zone" class="form-input" placeholder="Ej: Bella Vista">
             </div>
           </div>
-          <div class="form-group">
-            <label for="crm-tier" class="form-label">Nivel de Fidelidad / Descuento:</label>
-            <select id="crm-tier" class="select-styled">
-              <option value="Cliente Frecuente (5%)">Cliente Frecuente (5% desc.)</option>
-              <option value="Cliente VIP (10%)">Cliente VIP (10% desc.)</option>
-              <option value="Cliente Mayorista / VIP Pro (15%)">Cliente Mayorista / VIP Pro (15% desc.)</option>
-              <option value="Academia / Distribuidor">Academia / Distribuidor (15% desc.)</option>
-            </select>
-          </div>
 
           <div class="modal-footer-buttons">
             <button type="button" class="btn-secondary" data-close-modal="modal-client-entry">Cancelar</button>
-            <button type="submit" class="btn-primary">Guardar en Club VIP</button>
+            <button type="submit" class="btn-primary">Guardar Cliente</button>
           </div>
         </form>
       </div>
@@ -2774,80 +2731,163 @@
       </div>
       
       <div class="printable-quote-document" id="printable-quote-area">
-        <div class="quote-header">
-          <div class="quote-brand">
-            <img src="assets/logo-yolo.png" alt="Tiendas Yolo" class="quote-logo" onerror="this.onerror=null; this.src='logo-yolo.png'">
-            <div class="quote-company-info">
-              <h2 class="quote-company-name">TIENDAS YOLO®</h2>
-              <p class="quote-company-tagline">Insumos para uñas, belleza y cuidado personal</p>
-              <p class="quote-company-sub">Maracaibo, Zulia — Venezuela | WhatsApp: 0414-6553430</p>
+        <!-- VISTA 1: TICKET DE MÁQUINA FISCAL (NOTA DE ENTREGA / VENTA — v38.4) -->
+        <div class="fiscal-ticket-only" id="fiscal-ticket-view">
+          <div class="ft-paper-card">
+            <div class="ticket-header ft-header">
+              <img src="assets/logo-yolo.png" alt="Tiendas Yolo" class="ticket-logo ft-logo" onerror="this.onerror=null; this.src='logo-yolo.png'">
+              <h2 class="ticket-store-name ft-store-name">TIENDAS YOLO®</h2>
+              <p class="ticket-slogan ft-slogan">Insumos para uñas, belleza y cuidado personal</p>
+              <p class="ticket-location ft-location" id="ft-store-location">Maracaibo, Zulia — Venezuela • RIF: J-503390468 | WhatsApp: 0414-6553430</p>
+              <div class="ticket-badge-pill is-confirmed" id="ft-status-badge">
+                ✅ PAGO CONFIRMADO &amp; REGISTRADO
+              </div>
+            </div>
+
+            <div class="ticket-meta-grid ft-meta-grid">
+              <div><strong>Nota de Entrega:</strong> <span id="ft-doc-id">#VTA-0000</span></div>
+              <div><strong>Fecha:</strong> <span id="ft-doc-date">-</span></div>
+              <div><strong>Modalidad:</strong> <span id="ft-doc-modality">🛍️ Retiro en Tienda Física</span></div>
+              <div><strong>Pago:</strong> <span id="ft-doc-payment">Pago Móvil</span></div>
+            </div>
+
+            <div class="ticket-client-box ft-client-box">
+              <h5 class="ticket-subheading">DATOS DEL CLIENTE:</h5>
+              <p><strong>Cliente:</strong> <span id="ft-client-name">-</span></p>
+              <p><strong>Teléfono:</strong> <span id="ft-client-phone">-</span></p>
+              <p id="ft-client-salon-row" style="display:none;"><strong>Empresa / Estudio:</strong> <span id="ft-client-salon">-</span></p>
+              <p><strong>Dirección:</strong> <span id="ft-client-address">Maracaibo, Zulia</span></p>
+            </div>
+
+            <div class="ticket-items-table-wrap ft-table-wrap">
+              <table class="ticket-table ft-items-table">
+                <thead>
+                  <tr>
+                    <th class="ft-col-qty">Cant.</th>
+                    <th class="ft-col-item">Insumo</th>
+                    <th class="ft-col-unit">P. Unit (Bs.)</th>
+                    <th class="ft-col-total">Total (Bs.)</th>
+                  </tr>
+                </thead>
+                <tbody id="ft-items-tbody"></tbody>
+              </table>
+            </div>
+
+            <div class="ticket-totals-section ft-totals">
+              <div class="ticket-total-row">
+                <span>Subtotal:</span>
+                <div class="ft-total-val-col">
+                  <span id="ft-subtotal-bs">Bs. 0,00</span>
+                  <span class="ft-ref-sub" id="ft-subtotal-usd">Ref. $0.00</span>
+                </div>
+              </div>
+              <div class="ticket-total-row ft-discount-row" id="ft-discount-row" style="display:none;">
+                <span>Descuento:</span>
+                <div class="ft-total-val-col">
+                  <span id="ft-discount-bs">-Bs. 0,00</span>
+                  <span class="ft-ref-sub" id="ft-discount-usd">-$0.00</span>
+                </div>
+              </div>
+              <div class="ticket-total-row" id="ft-delivery-row">
+                <span id="ft-delivery-label">Delivery:</span>
+                <div class="ft-total-val-col">
+                  <span id="ft-delivery-bs">Retiro en Tienda ($0)</span>
+                  <span class="ft-ref-sub" id="ft-delivery-usd"></span>
+                </div>
+              </div>
+              <div class="ticket-total-row total-highlight ft-grand-row">
+                <strong>TOTAL:</strong>
+                <div class="ft-total-val-col ft-grand-numbers">
+                  <strong id="ft-grand-bs">Bs. 0,00</strong>
+                  <span class="ft-ref-sub ft-grand-ref" id="ft-grand-usd">Ref. $0.00</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="ticket-footer-strip ft-footer">
+              <p class="ticket-barcode">||||| ||||||| |||| |||||| |||||||</p>
+              <p class="ticket-footer-thanks">Gracias por preferir a Tiendas Yolo®</p>
             </div>
           </div>
-          <div class="quote-meta-box">
-            <div class="quote-pill-id" id="print-quote-id">COT-2026-0001</div>
-            <p><strong>Fecha:</strong> <span id="print-quote-date">21/10/2026</span></p>
-            <p><strong>Validez:</strong> <span id="print-quote-validity">7 días hábiles</span></p>
-            <p><strong>Moneda:</strong> <span id="print-quote-rate">Bolívares (Bs.) y Ref. $</span></p>
-          </div>
         </div>
 
-        <div class="quote-client-info-box">
-          <h4 class="quote-box-title">DATOS DEL CLIENTE:</h4>
-          <div class="quote-client-grid">
-            <p><strong>Cliente / Contacto:</strong> <span id="print-client-name">-</span></p>
-            <p><strong>Teléfono WhatsApp:</strong> <span id="print-client-phone">-</span></p>
-            <p><strong>Empresa / Estudio:</strong> <span id="print-client-salon">-</span></p>
-            <p><strong>Ubicación:</strong> <span id="print-client-address">Maracaibo</span></p>
+        <!-- VISTA 2: COTIZACIÓN FORMAL EJECUTIVA -->
+        <div class="formal-quote-only" id="formal-quote-view">
+          <div class="quote-header">
+            <div class="quote-brand">
+              <img src="assets/logo-yolo.png" alt="Tiendas Yolo" class="quote-logo" onerror="this.onerror=null; this.src='logo-yolo.png'">
+              <div class="quote-company-info">
+                <h2 class="quote-company-name">TIENDAS YOLO®</h2>
+                <p class="quote-company-tagline">Insumos para uñas, belleza y cuidado personal</p>
+                <p class="quote-company-sub" id="print-quote-company-sub">Maracaibo, Zulia — Venezuela • RIF: J-503390468 | WhatsApp: 0414-6553430</p>
+              </div>
+            </div>
+            <div class="quote-meta-box">
+              <div class="quote-pill-id" id="print-quote-id">COT-2026-0001</div>
+              <p><strong>Fecha:</strong> <span id="print-quote-date">21/10/2026</span></p>
+              <p><strong>Validez:</strong> <span id="print-quote-validity">7 días hábiles</span></p>
+              <p><strong>Moneda:</strong> <span id="print-quote-rate">Bolívares (Bs.) y Ref. $</span></p>
+            </div>
           </div>
-        </div>
 
-        <table class="quote-items-table quote-table">
-          <thead>
-            <tr>
-              <th class="col-qty">Cant.</th>
-              <th class="col-desc">Descripción</th>
-              <th class="col-unit">Unit. (Bs.)</th>
-              <th class="col-total">Total (Bs.)</th>
-            </tr>
-          </thead>
-          <tbody id="print-quote-items-body"></tbody>
-          <tfoot class="quote-totals">
-            <tr>
-              <td colspan="2" class="text-right font-bold">Subtotal Productos:</td>
-              <td colspan="2" class="text-right font-bold">
-                <div id="print-quote-subtotal-bs">Bs. 0,00</div>
-                <div class="quote-ref-sub" id="print-quote-subtotal-usd">Ref. $0.00</div>
-              </td>
-            </tr>
-            <tr id="print-quote-discount-row" style="display:none; color:#059669;">
-              <td colspan="2" class="text-right font-bold">Descuento aplicado:</td>
-              <td colspan="2" class="text-right font-bold">
-                <div id="print-quote-discount-bs">-Bs. 0,00</div>
-                <div class="quote-ref-sub" id="print-quote-discount-usd">-$0.00</div>
-              </td>
-            </tr>
-            <tr id="print-quote-delivery-row" style="display:none;">
-              <td colspan="2" class="text-right font-bold" id="print-quote-delivery-label">🛵 Delivery Maracaibo:</td>
-              <td colspan="2" class="text-right font-bold">
-                <div id="print-quote-delivery-bs">Bs. 0,00</div>
-                <div class="quote-ref-sub" id="print-quote-delivery-usd">Ref. $0.00</div>
-              </td>
-            </tr>
-            <tr class="grand-total-quote-row">
-              <td colspan="2" class="text-right font-bold">TOTAL COBRADO:</td>
-              <td colspan="2" class="text-right font-bold">
-                <div class="highlight-val" id="print-quote-grand-bs">Bs. 0,00</div>
-                <div class="quote-ref-sub highlight-ref" id="print-quote-grand-usd">Ref. $0.00</div>
-              </td>
-            </tr>
-          </tfoot>
-        </table>
+          <div class="quote-client-info-box">
+            <h4 class="quote-box-title">DATOS DEL CLIENTE:</h4>
+            <div class="quote-client-grid">
+              <p><strong>Cliente / Contacto:</strong> <span id="print-client-name">-</span></p>
+              <p><strong>Teléfono WhatsApp:</strong> <span id="print-client-phone">-</span></p>
+              <p><strong>Empresa / Estudio:</strong> <span id="print-client-salon">-</span></p>
+              <p><strong>Ubicación:</strong> <span id="print-client-address">Maracaibo</span></p>
+            </div>
+          </div>
 
-        <div id="print-quote-payment-meta" style="display:none; margin-top:10px; padding:9px 12px; border-radius:8px; background:#fdf6f9; border:1px solid #e7c2d3; font-size:0.82rem; color:#471431;"></div>
+          <table class="quote-items-table quote-table">
+            <thead>
+              <tr>
+                <th class="col-qty">Cant.</th>
+                <th class="col-desc">Descripción</th>
+                <th class="col-unit">Unit. (Bs.)</th>
+                <th class="col-total">Total (Bs.)</th>
+              </tr>
+            </thead>
+            <tbody id="print-quote-items-body"></tbody>
+            <tfoot class="quote-totals">
+              <tr>
+                <td colspan="2" class="text-right font-bold">Subtotal Productos:</td>
+                <td colspan="2" class="text-right font-bold">
+                  <div id="print-quote-subtotal-bs">Bs. 0,00</div>
+                  <div class="quote-ref-sub" id="print-quote-subtotal-usd">Ref. $0.00</div>
+                </td>
+              </tr>
+              <tr id="print-quote-discount-row" style="display:none; color:#059669;">
+                <td colspan="2" class="text-right font-bold">Descuento aplicado:</td>
+                <td colspan="2" class="text-right font-bold">
+                  <div id="print-quote-discount-bs">-Bs. 0,00</div>
+                  <div class="quote-ref-sub" id="print-quote-discount-usd">-$0.00</div>
+                </td>
+              </tr>
+              <tr id="print-quote-delivery-row" style="display:none;">
+                <td colspan="2" class="text-right font-bold" id="print-quote-delivery-label">🛵 Delivery Maracaibo:</td>
+                <td colspan="2" class="text-right font-bold">
+                  <div id="print-quote-delivery-bs">Bs. 0,00</div>
+                  <div class="quote-ref-sub" id="print-quote-delivery-usd">Ref. $0.00</div>
+                </td>
+              </tr>
+              <tr class="grand-total-quote-row">
+                <td colspan="2" class="text-right font-bold">TOTAL COBRADO:</td>
+                <td colspan="2" class="text-right font-bold">
+                  <div class="highlight-val" id="print-quote-grand-bs">Bs. 0,00</div>
+                  <div class="quote-ref-sub highlight-ref" id="print-quote-grand-usd">Ref. $0.00</div>
+                </td>
+              </tr>
+            </tfoot>
+          </table>
 
-        <div class="quote-terms-box">
-          <p><strong>Condiciones Comerciales:</strong> Precios vigentes en Bolívares y Ref. USD calculados a la tasa de la tienda. Delivery en Maracaibo calculado según la dirección de entrega.</p>
-          <p class="quote-signature-note"><em>Gracias por preferir a Tiendas Yolo®.</em></p>
+          <div id="print-quote-payment-meta" style="display:none; margin-top:10px; padding:9px 12px; border-radius:8px; background:#fdf6f9; border:1px solid #e7c2d3; font-size:0.82rem; color:#471431;"></div>
+
+          <div class="quote-terms-box">
+            <p><strong>Condiciones Comerciales:</strong> Precios vigentes en Bolívares y Ref. USD calculados a la tasa de la tienda. Delivery en Maracaibo calculado según la dirección de entrega.</p>
+            <p class="quote-signature-note"><em>Gracias por preferir a Tiendas Yolo®.</em></p>
+          </div>
         </div>
       </div>
 
@@ -3073,6 +3113,6 @@
   <button type="button" id="btn-admin-scroll-top" class="admin-scroll-top-btn no-print" title="Volver arriba" aria-label="Volver arriba">↑</button>
 
   <!-- SCRIPT PRIVADO DEL PANEL DE GESTIÓN -->
-  <script src="admin.js?v=20261226_v38_3"></script>
+  <script src="admin.js?v=20261227_v38_5"></script>
 </body>
 </html>
