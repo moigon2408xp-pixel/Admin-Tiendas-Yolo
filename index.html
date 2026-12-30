@@ -12,16 +12,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Administrador">
-  <link rel="icon" type="image/png" href="favicon.png?v=38.5">
-  <link rel="apple-touch-icon" href="icon-192.png?v=38.5">
-  <link rel="manifest" href="manifest-admin.webmanifest?v=38.5">
+  <link rel="icon" type="image/png" href="favicon.png?v=38.6">
+  <link rel="apple-touch-icon" href="icon-192.png?v=38.6">
+  <link rel="manifest" href="manifest-admin.webmanifest?v=38.6">
 
   <!-- Google Fonts: Playfair Display & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=20261227_v38_5">
+  <link rel="stylesheet" href="styles.css?v=20261230_v38_6">
   <style>
     /* Estilos Luxury Backoffice Tiendas Yolo */
     :root {
@@ -495,7 +495,7 @@
     <div class="pin-box login-card-editorial">
       <!-- Barra superior de utilidad: versión + tema claro/oscuro -->
       <div class="login-top-utility">
-        <span class="login-ver-pill" id="login-version-badge">v38.5</span>
+        <span class="login-ver-pill" id="login-version-badge">v38.6</span>
         <button type="button" class="login-theme-btn" id="btn-login-toggle-theme" title="Cambiar entre Modo Claro y Modo Oscuro">
           <span id="login-theme-icon">🌙</span>
           <span id="login-theme-label">Oscuro</span>
@@ -586,7 +586,7 @@
       <!-- Pie del Login: Versión, Actualizar/Refrescar y Tienda -->
       <div class="login-card-footer">
         <div class="login-footer-row">
-          <span class="login-footer-ver" id="login-footer-version">Versión v38.5 Oficial</span>
+          <span class="login-footer-ver" id="login-footer-version">Versión v38.6 Oficial</span>
           <button type="button" class="login-refresh-btn" id="btn-login-force-refresh" title="Limpia la caché del navegador y recarga la última versión sin borrar tus datos">
             🔄 Actualizar / Refrescar App
           </button>
@@ -1454,7 +1454,7 @@
             <div class="guide-step-badge">6</div>
             <h4 class="guide-card-title">👥 Directorio de Clientes (CRM)</h4>
             <p class="guide-card-text">
-              En <strong>Clientes (CRM)</strong> mantén el contacto con tus clientes, estudios y academias de Maracaibo. Consulta su historial de compras y contáctalos directo a su WhatsApp en un clic.
+              En <strong>Clientes (CRM)</strong> mantén el contacto con tus clientes particulares y negocios de Maracaibo. Consulta su historial de compras y contáctalos directo a su WhatsApp en un clic.
             </p>
           </div>
 
@@ -1877,7 +1877,7 @@
               🔄 Forzar Limpieza de Caché y Actualización Inmediata
             </button>
             <span id="lbl-system-version-active" style="font-size:0.8rem; font-weight:700; color:var(--ty-primary-dark); align-self:center;">
-              Versión: v38.5 Oficial
+              Versión: v38.6 Oficial
             </span>
           </div>
         </div>
@@ -2471,7 +2471,7 @@
               Al vincular la venta a un cliente, se suma a su historial de compras en el sistema y en Google Sheets.
             </p>
 
-            <!-- SUB-FORMULARIO RÁPIDO PARA CREAR CLIENTA EN EL MOMENTO -->
+            <!-- SUB-FORMULARIO RÁPIDO PARA CREAR CLIENTE EN EL MOMENTO -->
             <div id="fin-quick-client-form" style="display:none; margin-top:10px; padding-top:10px; border-top:1px dashed var(--border-rose);">
               <div class="form-grid-2">
                 <div class="form-group" style="margin-bottom:8px;">
@@ -2485,8 +2485,8 @@
               </div>
               <div class="form-grid-2">
                 <div class="form-group" style="margin-bottom:4px;">
-                  <label class="form-label" style="font-size:0.75rem;">Salón / Estudio (Opcional):</label>
-                  <input type="text" id="fin-quick-salon" class="form-input" placeholder="Ej: Studio Uñas Chic" style="font-size:0.82rem;">
+                  <label class="form-label" style="font-size:0.75rem;">Empresa / Estudio (Opcional):</label>
+                  <input type="text" id="fin-quick-salon" class="form-input" placeholder="Ej: Mi Negocio / Particular" style="font-size:0.82rem;">
                 </div>
                 <div class="form-group" style="margin-bottom:4px;">
                   <label class="form-label" style="font-size:0.75rem;">Zona / Dirección en Maracaibo:</label>
@@ -2541,7 +2541,7 @@
   <div class="modal-overlay" id="modal-product-entry" style="display:none;">
     <div class="modal-window">
       <div class="modal-header">
-        <h3 class="modal-title" id="modal-product-title">🗃️ Insumo de Uñas</h3>
+        <h3 class="modal-title" id="modal-product-title">🗃️ Producto / Insumo</h3>
         <button class="close-modal-btn" data-close-modal="modal-product-entry">✕</button>
       </div>
       <div class="modal-body">
@@ -2699,7 +2699,7 @@
           <div class="form-grid-2">
             <div class="form-group">
               <label for="crm-salon" class="form-label">Empresa / Estudio (Opcional):</label>
-              <input type="text" id="crm-salon" class="form-input" placeholder="Ej: Glow Studio / Particular">
+              <input type="text" id="crm-salon" class="form-input" placeholder="Ej: Mi Negocio / Particular">
             </div>
             <div class="form-group">
               <label for="crm-zone" class="form-label">Zona en Maracaibo:</label>
@@ -3113,6 +3113,6 @@
   <button type="button" id="btn-admin-scroll-top" class="admin-scroll-top-btn no-print" title="Volver arriba" aria-label="Volver arriba">↑</button>
 
   <!-- SCRIPT PRIVADO DEL PANEL DE GESTIÓN -->
-  <script src="admin.js?v=20261227_v38_5"></script>
+  <script src="admin.js?v=20261230_v38_6"></script>
 </body>
 </html>
