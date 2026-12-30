@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * TIENDAS YOLO® — BACKOFFICE & GESTIÓN ADMINISTRATIVA (admin.js v38.5)
+ * TIENDAS YOLO® — BACKOFFICE & GESTIÓN ADMINISTRATIVA (admin.js v38.6)
  * Panel de Gestión, Finanzas Completas, Pedidos, Comprobantes Cloud, Alertas
  * en Tiempo Real (PC & Móvil), Login Editorial + Huella WebAuthn, Nota de
  * Entrega Ticket Fiscal + RIF, Inventario con SKU Único, CRM y Reporte Z
@@ -10,7 +10,7 @@
 (function () {
   'use strict';
 
-  const ADMIN_APP_VERSION = 'v38.5';
+  const ADMIN_APP_VERSION = 'v38.6';
   const STORAGE_KEY = 'TIENDAS_YOLO_DATA_V2';
   const PIN_SESSION_KEY = 'TY_ADMIN_AUTH';
   const AUTH_TOKEN_KEY = 'TY_ADMIN_AUTH_TOKEN';
@@ -477,7 +477,7 @@
         ? escapeHtmlAdmin(order.telefono)
         : (order.telefonoError ? '<span class="phone-fix-badge">⚠️ Teléfono por corregir</span>' : 'Sin teléfono');
       infoEl.innerHTML = `
-        <div><strong>👤 Clienta:</strong> ${escapeHtmlAdmin(order.cliente || 'Clienta')} · 📱 ${phoneHtml}</div>
+        <div><strong>👤 Cliente:</strong> ${escapeHtmlAdmin(order.cliente || 'Cliente')} · 📱 ${phoneHtml}</div>
         <div><strong>📍 Dirección:</strong> ${escapeHtmlAdmin(order.direccion || 'Maracaibo')}</div>
         <div><strong>🛵 Distancia / Flete:</strong> ${km ? `${km} km (ruta Maracaibo)` : 'Sin GPS exacto'} · <strong>${formatBsVE(delBs)}</strong> (Ref. $${delUsd.toFixed(2)})</div>
         <div><strong>💳 Pago:</strong> ${getPaymentIcon(order.metodoPago)} · <strong>${escapeHtmlAdmin(order.estado || 'Confirmado')}</strong></div>
@@ -530,7 +530,7 @@
       `🛵 *DESPACHO DELIVERY — TIENDAS YOLO®*\n` +
       `━━━━━━━━━━━━━━━━━━━━\n` +
       `🔖 *Pedido:* #${order.id}\n` +
-      `👤 *Recibe:* ${order.cliente || 'Clienta'}\n` +
+      `👤 *Recibe:* ${order.cliente || 'Cliente'}\n` +
       `📱 *Teléfono:* ${order.telefono || 'Confirmar con tienda'}\n` +
       `📍 *Dirección:* ${order.direccion || 'Maracaibo'}\n` +
       `${km ? `📏 *Distancia est.:* ${km} km desde Urb. El Trébol\n` : ''}` +
@@ -2627,7 +2627,7 @@
     const delSuffix = delUsd > 0 ? ` + Delivery ($${delUsd.toFixed(2)})` : '';
     const desc = `${prefix} #${order.id} (${canal}): ${itemsShort}${delSuffix}`;
     const refVal = String(order.referenciaPago || order.referencia || order.paymentRef || order.id).trim();
-    const clientName = String(order.cliente || order.clientName || 'Clienta').trim();
+    const clientName = String(order.cliente || order.clientName || 'Cliente').trim();
 
     const existing = matching[0] || null;
     // Eliminar posibles duplicados previos para el mismo pedido
@@ -4778,7 +4778,7 @@
 
     const quoteId = quoteData ? cleanSheetText(quoteData.id) : "COT-" + new Date().getFullYear() + "-" + ("0000" + ((state.quotes ? state.quotes.length : 0) + 1)).slice(-4);
     const dateStr = quoteData ? formatDateVE(quoteData.fecha) : new Date().toLocaleDateString('es-VE');
-    const clientName = quoteData ? (cleanSheetText(quoteData.cliente) || 'Cliente') : "Academia de Uñas";
+    const clientName = quoteData ? (cleanSheetText(quoteData.cliente) || 'Cliente') : "Cliente Tiendas Yolo";
     const clientPhone = quoteData ? (cleanSheetText(quoteData.telefono) || '-') : storePhone;
     const rawSalon = quoteData ? cleanSheetText(quoteData.salonAcademia || quoteData.salon || '') : "Particular";
     const clientSalon = rawSalon || "Cliente Tiendas Yolo";
@@ -5292,7 +5292,7 @@
             ${delUsd > 0 ? `<div style="margin-top:3px;"><span class="order-delivery-pill" style="margin-left:0;">🛵 Delivery $${delUsd.toFixed(2)}</span></div>` : ''}
           </td>
           <td>
-            <strong>${escapeHtmlAdmin(sale.cliente || 'Clienta')}</strong>
+            <strong>${escapeHtmlAdmin(sale.cliente || 'Cliente')}</strong>
             ${cleanTel ? `<div style="font-size:0.74rem; color:var(--text-secondary);">📱 ${escapeHtmlAdmin(cleanTel)}</div>` : (phoneErr ? `<div style="margin-top:2px;"><span class="phone-fix-badge">⚠️ Teléfono por corregir</span></div>` : '')}
             ${sale.salon ? `<div style="font-size:0.72rem; color:var(--text-muted);">${escapeHtmlAdmin(sale.salon)}</div>` : ''}
           </td>
@@ -5346,7 +5346,7 @@
                 ${getChannelBadgeHTML(sale)}
                 ${delUsd > 0 ? `<span class="order-delivery-pill" style="margin-left:0;">🛵 $${delUsd.toFixed(2)}</span>` : ''}
               </div>
-              <strong style="font-size:0.96rem; color:var(--text-main);">${escapeHtmlAdmin(sale.cliente || 'Clienta')}</strong>
+              <strong style="font-size:0.96rem; color:var(--text-main);">${escapeHtmlAdmin(sale.cliente || 'Cliente')}</strong>
               <div style="font-size:0.75rem; color:var(--text-muted);">
                 📅 ${formatDateVE(sale.fecha)}${sale.hora ? ' · ' + escapeHtmlAdmin(sale.hora) : ''}${cleanTel ? ' · 📱 ' + escapeHtmlAdmin(cleanTel) : ''}
               </div>
@@ -5428,7 +5428,7 @@
       `✨ *TIENDAS YOLO® — COMPROBANTE DE COMPRA*\n` +
       `🧾 *Folio:* ${sale.id}\n` +
       `📅 *Fecha:* ${formatDateVE(sale.fecha)}\n` +
-      `👤 *Clienta:* ${sale.cliente || 'Clienta'}\n\n` +
+      `👤 *Cliente:* ${sale.cliente || 'Cliente'}\n\n` +
       `🛍️ *Detalle:*\n${lines}\n\n` +
       `${breakdownLines}` +
       `💎 *Total Cobrado:* ${formatBsVE(totalBs)} (Ref. $${totalUsd.toFixed(2)})\n` +
@@ -5505,7 +5505,7 @@
       return;
     }
     const rows = [
-      ['Folio', 'Fecha', 'Canal', 'Clienta', 'Telefono', 'Productos', 'Unidades', 'Metodo_Pago', 'Referencia', 'Total_Ref_USD', 'Total_Bs', 'Costo_Est_USD', 'Ganancia_Est_USD', 'Estado']
+      ['Folio', 'Fecha', 'Canal', 'Cliente', 'Telefono', 'Productos', 'Unidades', 'Metodo_Pago', 'Referencia', 'Total_Ref_USD', 'Total_Bs', 'Costo_Est_USD', 'Ganancia_Est_USD', 'Estado']
     ].concat(activeOnly.map(o => {
       const units = getSafeOrderItems(o).reduce((u, it) => u + Number(it.qty || it.quantity || 1), 0) || 1;
       const itemsStr = getSafeOrderItems(o).map(it => `${it.qty || it.quantity || 1}x ${it.nombre}${it.tono ? ' (' + it.tono + ')' : ''}`).join('; ');
@@ -5537,12 +5537,12 @@
   function populateDirectSaleClients() {
     const sel = document.getElementById('ds-client-select');
     if (!sel) return;
-    sel.innerHTML = '<option value="">-- Nueva clienta / Escribir abajo --</option>';
+    sel.innerHTML = '<option value="">-- Nuevo cliente / Escribir abajo --</option>';
     (state.clients || []).forEach(c => {
       const opt = document.createElement('option');
       opt.value = c.id || c.telefono || c.nombre;
       const salon = c.salonNegocio ? ` · ${c.salonNegocio}` : '';
-      opt.textContent = `${c.nombre || 'Clienta'}${c.telefono ? ` (${c.telefono})` : ''}${salon}`;
+      opt.textContent = `${c.nombre || 'Cliente'}${c.telefono ? ` (${c.telefono})` : ''}${salon}`;
       sel.appendChild(opt);
     });
   }
@@ -6075,7 +6075,7 @@
       : 0;
 
     if (!clientName) {
-      showToast('Escribe el nombre de la clienta.', 'error');
+      showToast('Escribe el nombre del cliente.', 'error');
       return;
     }
     if (currentSaleItems.length === 0) {
@@ -8285,7 +8285,7 @@
 
         ctx.fillStyle = '#5c3c4e';
         ctx.font = '600 25px sans-serif';
-        ctx.fillText('Instagram & TikTok: @tiendas.yolo  ·  WhatsApp: 0414-6553430', cx, 1236);
+        ctx.fillText('Instagram: @tiendasyolo  ·  WhatsApp: 0414-6553430', cx, 1236);
 
         ctx.fillStyle = '#9c6e87';
         ctx.font = '500 22px sans-serif';
@@ -8448,7 +8448,7 @@
         const opt = document.createElement('option');
         opt.value = c.id || c.telefono;
         const salon = c.salonNegocio && c.salonNegocio !== 'Particular' ? ` [${c.salonNegocio}]` : '';
-        opt.textContent = `${c.nombre || 'Clienta'} (${c.telefono || 'Sin tlf'})${salon} - ${c.zonaMaracaibo || 'Maracaibo'}`;
+        opt.textContent = `${c.nombre || 'Cliente'} (${c.telefono || 'Sin tlf'})${salon} - ${c.zonaMaracaibo || 'Maracaibo'}`;
         sel.appendChild(opt);
       });
       const formBox = document.getElementById('fin-quick-client-form');
